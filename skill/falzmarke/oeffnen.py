@@ -1305,15 +1305,19 @@ def _gleicher_entwurf(kopf, felder: Mapping) -> bool:
 def _gleicher_bezug(ist: str, soll: str) -> bool:
     """Trägt der abgelegte Entwurf dieselben Kennungen in `In-Reply-To` wie die Datei?
 
-    Verglichen wird als Menge, nicht als Text. `postfach.kopf_aus` liest mit
-    `compat32` und behält den Umbruch einer gefalteten Kopfzeile, die Datei
+    Verglichen werden die Kennungen, nicht der Text. `postfach.kopf_aus` liest
+    mit `compat32` und behält den Umbruch einer gefalteten Kopfzeile, die Datei
     nennt die Kennungen durch Leerzeichen getrennt. Mit `==` meldete die CLI
     bei mehreren Kennungen „Im abgelegten Entwurf fehlt In-Reply-To“, obwohl
     alle dastanden (Nachlese #602).
+
+    Verglichen wird der Reihe nach, nicht als Menge: Bei einer Kette ist die
+    letzte Kennung die beantwortete Mail, und `<a> <b>` gegen `<b> <a>` meint
+    eine andere. Als Menge galten beide als gleich (Review von #606).
     """
     from falzmarke import postfach
 
-    return set(postfach.kennungen(ist)) == set(postfach.kennungen(soll))
+    return postfach.kennungen(ist) == postfach.kennungen(soll)
 
 
 def _ungewiss_ins_buch(adresse: str, ordner: str, felder, grund: str, umgebung) -> str:

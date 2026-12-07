@@ -511,7 +511,8 @@ def test_eine_unsendbare_kennung_ist_kein_laengst_weggeraeumt():
     with sitzung:
         bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
     assert (bericht.antworten, bericht.nicht_im_eingang, bericht.grund) == (1, 0, None)
-    assert any("1 Kennungen in `In-Reply-To` übersprungen" in h for h in bericht.hinweise)
+    assert any("1 Kennungen in `In-Reply-To` oder `References` übersprungen" in h
+               for h in bericht.hinweise)
     assert ablage.als_json(bericht)["hinweise"] == list(bericht.hinweise)
 
 
@@ -540,6 +541,61 @@ def test_eine_antwort_zaehlt_erst_als_erledigt_wenn_keine_kennung_traf():
     with sitzung:
         bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
     assert len(bericht.zuege) == 1 and bericht.nicht_im_eingang == 0
+
+
+# ── Die Kette in `References` (Review von #606) ───────────────────────────
+
+def _antwort_mit_kette(*, in_reply_to, references, tage=1):
+    """Eine Antwort, wie `eml.baue` sie seit der Nachlese von #602 schreibt:
+    `In-Reply-To` nennt die beantwortete Mail, `References` die Kette."""
+    zeit = HEUTE - timedelta(days=tage)
+    kopf = {"References": references}
+    if in_reply_to:
+        kopf["In-Reply-To"] = in_reply_to
+    return (nachricht(an="kunde@example.org", betreff="AW: Kette", datum=zeit,
+                      kennung=f"<eigene-{tage}@example.org>", kopf=kopf), zeit)
+
+
+def test_die_aeltere_mail_einer_kette_wandert_mit():
+    """Bis zur Nachlese von #602 stand die ganze Kette aus `antwort_auf` in
+    `In-Reply-To`, und jede ihrer Mails wanderte. Danach nannte `In-Reply-To`
+    nur die beantwortete, und die ältere blieb im Eingang liegen. Jetzt zählt
+    `References` mit."""
+    alt, neu = "<kette-1@example.org>", "<kette-2@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_eingegangen(kennung=alt, betreff="Erste", tage=6),
+                 _eingegangen(kennung=neu, betreff="Zweite", tage=3)],
+        gesendet=[_antwort_mit_kette(in_reply_to=neu, references=f"{alt} {neu}")])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert sorted(z.kennung for z in bericht.zuege) == [alt, neu], (
+        f"die ältere Mail der Kette blieb liegen: {[z.kennung for z in bericht.zuege]}")
+    assert bericht.nicht_im_eingang == 0
+
+
+def test_ohne_in_reply_to_raeumt_references_nichts_auf():
+    """Die Grenze: `References` wird nur bei einer Antwort gelesen. Eine Mail
+    ohne `In-Reply-To` beantwortet nichts, auch wenn sie eine Kette nennt."""
+    alt = "<kette-1@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_eingegangen(kennung=alt, betreff="Erste", tage=6)],
+        gesendet=[_antwort_mit_kette(in_reply_to="", references=alt)])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert (bericht.antworten, bericht.zuege) == (0, ())
+
+
+def test_eine_aeltere_mail_der_kette_mit_faehnchen_bleibt_liegen():
+    """Über `References` gefunden gilt dieselbe Sperre wie über `In-Reply-To`."""
+    alt, neu = "<kette-1@example.org>", "<kette-2@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_mit_fahnen(_eingegangen(kennung=alt, betreff="Erste", tage=6), "\\Flagged"),
+                 _eingegangen(kennung=neu, betreff="Zweite", tage=3)],
+        gesendet=[_antwort_mit_kette(in_reply_to=neu, references=f"{alt} {neu}")])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert [z.kennung for z in bericht.zuege] == [neu]
+    assert [liegt.zug.kennung for liegt in bericht.liegen] == [alt]
 
 
 def test_eine_gekappte_suche_im_gesendet_ordner_wird_gemeldet(monkeypatch):
@@ -2200,7 +2256,12 @@ def test_zwei_profile_mit_verschiedener_ablage_sind_ein_grund(tmp_path, monkeypa
 
 def test_gegenprobe_ein_profil_allein_nennt_sein_ziel(tmp_path, monkeypatch, capsys):
     """Ohne sie belegte der Test darüber nichts: Ein Grund, der bei jedem
-    `--profiles` käme, sagte über die Mehrdeutigkeit nichts."""
+    `--profiles` käme, sagte über die Mehrdeutigkeit nichts.
+
+    Gezählt wird, nicht nur nach „Archiv“ gesucht: Das Wort steht auch in
+    „0 von 0 Antworten … → „Archiv““, wenn keine Antwort im Fenster liegt. So
+    lief der Test ab dem 27.11.2026 grün, ohne eine Antwort gesehen zu haben
+    (Review von #608)."""
     from falzmarke import cli as falzmarke
 
     (tmp_path / "eins.yaml").write_text(
@@ -2210,7 +2271,9 @@ def test_gegenprobe_ein_profil_allein_nennt_sein_ziel(tmp_path, monkeypatch, cap
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)
     assert falzmarke.main(["aufraeumen", "--absender", "joe@example.org",
                            "--profiles", str(tmp_path)]) == falzmarke.EXIT_OK
-    assert "Archiv" in capsys.readouterr().out
+    ausgabe = capsys.readouterr().out
+    assert ausgabe.startswith("OK  joe@example.org: 1 von 1 Antworten "), ausgabe
+    assert "→ „Archiv“" in ausgabe, ausgabe
 
 
 # ── Die Quelle selbst ───────────────────────────────────────────────────────

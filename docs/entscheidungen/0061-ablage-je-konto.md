@@ -334,3 +334,26 @@ unlesbare Datei unter `--absender` nicht zählt.
 
 Verworfen, ebenfalls aus dem Nachreview: Ein unlesbares Profil ohne `email`-Abschnitt anders zu
 behandeln – ob es einen hat, ist gerade nicht zu lesen.
+
+## Nachtrag (07.12.2026, Review von #606)
+
+**Entschieden: Mit erledigt ist auch die Kette, die die Antwort in `References` nennt.** Bis zur
+Nachlese von #602 schrieb `eml.baue` alle Kennungen aus `antwort_auf` in `In-Reply-To`, und jede
+Mail der Kette wanderte, sobald die Antwort hinaus war. Seitdem nennt `In-Reply-To` nur die
+beantwortete Mail (RFC 5322, Abschnitt 3.6.4), die Kette steht in `References`. Die älteren Mails
+einer Kette blieben dadurch im Eingang liegen, und kein Changelog sagte es.
+
+1. **Wie.** `postfach.KOPFZEILEN` holt `References` mit, `Kopf.bezuege` trägt es roh. `plane`
+   sucht je Kennung aus beiden Kopfzeilen, jede einmal. Eine Antwort zählt weiterhin erst als
+   „längst weggeräumt“, wenn keine ihrer Kennungen im Eingang liegt.
+2. **Nur bei einer Antwort.** Gelesen wird `References` nur neben `In-Reply-To`. Eine Mail ohne
+   `In-Reply-To` beantwortet nichts, auch wenn sie eine Kette nennt.
+3. **Auch für Antworten von Hand.** Thunderbird schreibt in `References` die ganze Kette vor der
+   beantworteten Mail. Eine Antwort von Hand legt deshalb jetzt auch die älteren Mails des
+   Verlaufs ab, die noch im Eingang liegen. Das folgt dem Zweck aus Punkt 1, Ordnung im Eingang:
+   Wer die jüngste Mail eines Verlaufs beantwortet, hat die älteren gesehen. Was noch auf etwas
+   wartet, trägt ein Fähnchen und bleibt liegen, wie bisher.
+4. **Der Preis.** Je Kennung eine Suche, und lange Verläufe nennen mehr Kennungen. Gemessen am
+   Konto ist das nicht. Reißt das Zeitlimit der Sitzung (`ablage.FRIST_S`, 60 s) beim Suchen,
+   endet der Lauf mit `NICHT GEPRÜFT` und bewegt nichts, denn gesucht wird vor dem ersten
+   `UID MOVE`.

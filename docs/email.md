@@ -459,6 +459,12 @@ zweierlei: Auch eine von Hand in Thunderbird geschriebene Antwort räumt auf, un
 Nachricht darf beliebig alt sein. `--seit` begrenzt nur, wie weit die **gesendeten Antworten**
 zurück angesehen werden (Vorgabe 30 Tage).
 
+Mit erledigt sind auch die älteren Mails derselben Kette, die die Antwort in `References` nennt.
+Dort steht seit der Nachlese von #602 die Kette aus `antwort_auf`, in `In-Reply-To` nur die
+beantwortete Mail. `References` zählt nur bei einer Antwort, also neben `In-Reply-To`; eine ältere
+Mail der Kette mit Fähnchen bleibt liegen ([ADR 0061](entscheidungen/0061-ablage-je-konto.md),
+Nachtrag vom 07.12.2026).
+
 | Zeile | heißt |
 |---|---|
 | `OK  … → „Archiv“` | so viele Nachrichten sind beantwortet und liegen noch im Eingang; nichts bewegt |
@@ -540,9 +546,9 @@ falzmarke aufraeumen --alle                      # nur zeigen
 falzmarke aufraeumen --alle --machen --json      # verschieben, Bericht je Konto als JSON
 ```
 
-- Je Konto gelten dieselben Regeln wie mit `--absender`: nur über `In-Reply-To`, das Fähnchen hält
-  die Mail im Eingang, kein Ordner wird angelegt, ein fehlender Jahresordner hält den Lauf **dieses**
-  Kontos an. Nennen zwei Profile für eine Adresse verschiedene `ablage`, ist das für diese Adresse
+- Je Konto gelten dieselben Regeln wie mit `--absender`: nur über `In-Reply-To` und die Kette in
+  `References`, das Fähnchen hält die Mail im Eingang, kein Ordner wird angelegt, ein fehlender
+  Jahresordner hält den Lauf **dieses** Kontos an. Nennen zwei Profile für eine Adresse verschiedene `ablage`, ist das für diese Adresse
   ein Grund, kein Rückfall auf `\Archive`.
 - Eine Adresse **ohne** `email.ablage` wird übersprungen (`ÜBERSPRUNGEN …`, unter `--json` in der
   Liste `uebersprungen`). Das ist kein `NICHT GEPRÜFT`: So bekommt ein Konto, dessen Eingang ein
@@ -603,10 +609,10 @@ ersetzt das Zeigen:** Jeder Zug lässt sich von Hand zurückholen, weil die Mail
 (ADR 0061, Nachtrag #541). Wer ein `NICHT GEPRÜFT` aus dem Zeitplan zu sehen bekommt, ist offen
 (dort als Frage benannt).
 
-**Eine Antwort darf mehrere Nachrichten erledigen.** `In-Reply-To` trägt nach RFC 5322 eine
-Liste, und ein langer Wert liegt über mehrere Zeilen gefaltet in der Nachricht. Gesucht wird
-deshalb je Kennung einzeln; eine Antwort zählt erst als „längst weggeräumt“, wenn **keine** ihrer
-Kennungen im Eingang liegt. Ein Umbruch in einem IMAP-Argument wird abgelehnt und nicht
+**Eine Antwort darf mehrere Nachrichten erledigen.** `In-Reply-To` und `References` tragen nach
+RFC 5322 eine Liste, und ein langer Wert liegt über mehrere Zeilen gefaltet in der Nachricht.
+Gesucht wird deshalb je Kennung einzeln, aus beiden Kopfzeilen; eine Antwort zählt erst als
+„längst weggeräumt“, wenn **keine** ihrer Kennungen im Eingang liegt. Ein Umbruch in einem IMAP-Argument wird abgelehnt und nicht
 entschärft — in IMAP beginnt dort ein zweiter Befehl.
 
 **Liest der Lauf nicht alles, sagt er es.** Liegen im Fenster mehr gesendete Mails als

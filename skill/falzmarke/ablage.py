@@ -20,6 +20,15 @@ Es benennt bei einer Antwort die Quelle nicht (`ursprung.uid` ist dort `null`,
 gemessen 28.10.2026 an 90 `gesendet`-Zeilen). Nebenwirkung, und sie ist
 gewollt: Auch eine von Hand aus Thunderbird geschriebene Antwort räumt auf.
 
+Mit erledigt ist auch die Kette davor, die die Antwort in `References` nennt
+(Review von #606, ADR 0061, Nachtrag vom 07.12.2026). Seit der Nachlese von
+#602 schreibt `eml.baue` die Kette aus `antwort_auf` dorthin und in
+`In-Reply-To` nur noch die beantwortete Mail. Vorher stand die ganze Kette in
+`In-Reply-To`, und jede ihrer Mails wanderte. Gelesen wird `References` nur bei
+einer Antwort, also neben `In-Reply-To`: Eine Mail ohne `In-Reply-To` räumt
+nichts auf, auch wenn sie `References` trägt. Eine ältere Mail der Kette mit
+Fähnchen bleibt liegen wie jede andere.
+
 **Das Ziel wird nie geraten und nie angelegt.** Es kommt aus `email.ablage` im
 Profil; fehlt die Zeile, gilt der Sonderordner `\\Archive` (RFC 6154), und den
 kennzeichnet an den Microsoft-Konten des Betreibers keiner. Dann wandert
@@ -438,8 +447,9 @@ def plane(sitzung: postfach.Postfach, *, wunsch: str | None = None,
     """Welche Nachricht im Eingang ist beantwortet — rein lesend.
 
     Reihenfolge: Ziel klären, dann die gesendeten Antworten des Fensters lesen,
-    dann je `In-Reply-To` im Eingang suchen. Das Ziel zuerst, weil ein Lauf
-    ohne Ziel nichts zu planen hat und das Postfach dann nicht gelesen wird.
+    dann je Kennung aus `In-Reply-To` und `References` im Eingang suchen. Das
+    Ziel zuerst, weil ein Lauf ohne Ziel nichts zu planen hat und das Postfach
+    dann nicht gelesen wird.
     """
     leer = Bericht(adresse=sitzung.adresse, ziel=None, grund=None, seit=None, antworten=0,
                    nicht_im_eingang=0, zuege=(), verschoben=0)
@@ -482,10 +492,15 @@ def plane(sitzung: postfach.Postfach, *, wunsch: str | None = None,
     unsendbar = 0
     for antwort in antworten:
         # Je Kennung eine Suche. Der rohe Feldwert ist keine: Er trägt eine
-        # Liste und bei Länge einen Umbruch (#438).
+        # Liste und bei Länge einen Umbruch (#438). `References` zählt mit: Seit
+        # der Nachlese von #602 steht die Kette dort und `In-Reply-To` nennt nur
+        # die beantwortete Mail; die älteren Mails einer Kette blieben sonst
+        # liegen (Review von #606). Nur bei einer Antwort, also mit `In-Reply-To`.
         traf = False
         gesucht = False
-        for kennung in postfach.kennungen(antwort.antwort_auf):
+        kette = tuple(dict.fromkeys(postfach.kennungen(antwort.antwort_auf)
+                                    + postfach.kennungen(antwort.bezuege)))
+        for kennung in kette:
             # Von außen gekommen: Sie darf nur sich selbst kosten, nicht das Konto (#442).
             if not postfach.sendbar(kennung):
                 unsendbar += 1
@@ -544,8 +559,9 @@ def _unsendbare(anzahl: int) -> tuple[str, ...]:
     """Der Satz zu Kennungen, nach denen nicht gesucht werden konnte."""
     if not anzahl:
         return ()
-    return ((f"{anzahl} Kennungen in `In-Reply-To` übersprungen: Steuerzeichen oder Nicht-ASCII "
-             "lassen sich nicht als Suchbegriff senden. Ihre Nachrichten bleiben im Eingang"),)
+    return ((f"{anzahl} Kennungen in `In-Reply-To` oder `References` übersprungen: "
+             "Steuerzeichen oder Nicht-ASCII lassen sich nicht als Suchbegriff senden. "
+             "Ihre Nachrichten bleiben im Eingang"),)
 
 
 def _spaeter(a: datetime | None, b: datetime | None) -> bool:
