@@ -120,6 +120,39 @@ def test_der_bezug_wird_im_abgelegten_entwurf_nachgelesen(monkeypatch, felder):
     assert lage.postfach.fassung is True
 
 
+#: So lang wie eine Kennung von Outlook (86 Zeichen), ausgedacht; wie in `test_eml.py`.
+LANGE_KENNUNG = "<" + "A" * 39 + "@" + "B" * 14 + ".eurprd00.prod.outlook.example>"
+DREI_KENNUNGEN = f"<k@example.org> {LANGE_KENNUNG} {LANGE_KENNUNG.replace('A', 'C')}"
+
+
+@pytest.mark.parametrize("soll, erwartet", [
+    (None, True),
+    ("<anders@example.org>", False),
+], ids=["drei-kennungen", "kontrolle-andere-kennung"])
+def test_der_bezug_zaehlt_kennungen_nicht_den_umbruch(monkeypatch, tmp_path, eml_pfad,
+                                                      soll, erwartet):
+    """Nachlese #602: Trägt `In-Reply-To` mehrere Kennungen, wird die Kopfzeile
+    zwischen ihnen umbrochen. `postfach.kopf_aus` liest mit `compat32` und
+    behält den Umbruch, die Datei nennt die Kennungen durch Leerzeichen getrennt.
+    Mit `==` verglichen, meldete die CLI „Im abgelegten Entwurf fehlt
+    In-Reply-To“, obwohl alle drei dastanden. Eine solche Datei schrieb falzmarke
+    bis zur Nachlese selbst. Die Kontrolle: Ein anderer Bezug bleibt ein anderer."""
+    nachricht = email.message_from_bytes(eml_pfad.read_bytes(), policy=eml_modul.RICHTLINIE)
+    nachricht.replace_header("In-Reply-To", DREI_KENNUNGEN)
+    roh = nachricht.as_bytes()
+    assert re.search(rb"\nIn-Reply-To: [^\n]+\n <", roh), "nicht gefaltet, der Fall fehlt"
+    datei = tmp_path / "drei.eml"
+    datei.write_bytes(roh)
+    felder = eml_modul.entwurfsfelder(datei)
+    assert felder["antwort_auf"].split() == DREI_KENNUNGEN.split()
+    if soll is not None:
+        felder["antwort_auf"] = soll
+    _server(monkeypatch)
+    lage = _entwurf(felder, Thunderbird())
+    assert lage.postfach.bezug is erwartet, (
+        f"bezug {lage.postfach.bezug}, erwartet {erwartet}")
+
+
 def test_ohne_proxy_bleibt_es_bei_compose_mit_grund(monkeypatch, felder):
     attrappe = ImapAttrappe(verbindungsfehler=ConnectionRefusedError(61, "refused"))
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)
@@ -321,6 +354,29 @@ def test_befehl_setzt_das_faehnchen_an_der_beantworteten_mail(befehl, monkeypatc
         f"falsche Mail markiert: {[n.flags for n in server.ordner['INBOX']]}"
     assert f"OK  Fähnchen gesetzt an „Sommerfest“ im Eingang von {ABSENDER}" in ausgabe.out
     assert len(server.befehle("APPEND")) == 1, "der Entwurf selbst fehlt"
+
+
+def test_befehl_mit_kette_setzt_das_faehnchen_an_der_letzten(befehl, monkeypatch, capsys,
+                                                             tmp_path):
+    """Nachlese #602: `antwort_auf` mit einer Kette, die beantwortete Mail zuletzt.
+    Bis dahin stand die ganze Kette in `In-Reply-To`, und `faehnchen.setze`
+    setzte bei mehr als einer Kennung keines. Jetzt nennt `In-Reply-To` nur die
+    letzte; die ältere Mail im Eingang (UID 102) bleibt ohne Fähnchen."""
+    (tmp_path / "antwort.md").write_text(MAIL.replace(
+        'antwort_auf: "<vorher@example.org>"',
+        'antwort_auf: "<fremd@example.org> <vorher@example.org>"'), encoding="utf-8")
+    server = _mit_ursprung(monkeypatch)
+    assert befehl() == 0
+    ausgabe = capsys.readouterr()
+    stores = server.befehle("UID STORE")
+    assert stores == [("UID STORE", "101", "+FLAGS", "(\\Flagged)")], \
+        f"kein oder falsches Fähnchen bei einer Kette: {stores}"
+    assert [n.flags for n in server.ordner["INBOX"]] == ["\\Seen \\Flagged", ""]
+    assert "OK  In-Reply-To steht im abgelegten Entwurf" in ausgabe.out
+    (abgelegt,) = server.ordner["Entw&APw-rfe"]
+    kopf = email.message_from_bytes(abgelegt.roh, policy=policy.default)
+    assert kopf["In-Reply-To"] == "<vorher@example.org>"
+    assert kopf["References"] == "<fremd@example.org> <vorher@example.org>"
 
 
 def test_befehl_mit_erledigt_setzt_kein_faehnchen(befehl, monkeypatch, capsys, tmp_path):
