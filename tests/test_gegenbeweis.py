@@ -4041,21 +4041,25 @@ def _ablage_lage(monkeypatch, *, eingang, gesendet):
     return attrappe, _postfach_modul.verbinde("joe@example.org", umgebung={}, frist=30)
 
 
-def _eingang_438(kennung, betreff="Angebot"):
+def _eingang_438(kennung, betreff="Angebot", *, jetzt=_HEUTE_438):
     from imap_attrappe import nachricht
 
-    zeit = _HEUTE_438 - timedelta(days=5)
+    zeit = jetzt - timedelta(days=5)
     return (nachricht(an="joe@example.org", von="kunde@example.org", betreff=betreff,
                       datum=zeit, kennung=kennung), zeit)
 
 
-def _antwort_438(bezug, *, tage=1):
+def _antwort_438(bezug, *, tage=1, jetzt=_HEUTE_438):
     """`roh_kopf`, nicht `kopf`: Die Policy von `EmailMessage` kodiert eine
     lange Message-ID auf Python 3.12 anders als auf 3.14, und die CI fährt
-    3.12 — über die Policy gebaut, prüfte diese Probe dort etwas anderes."""
+    3.12 — über die Policy gebaut, prüfte diese Probe dort etwas anderes.
+
+    Wer `ablage.plane` oder `raeume_auf` darüber laufen lässt, reicht
+    `heute=_HEUTE_438.date()` durch, sonst misst das Fenster am echten Datum
+    (#607). Über die CLI geht das nicht; dort gilt `jetzt` = echte Zeit."""
     from imap_attrappe import nachricht
 
-    zeit = _HEUTE_438 - timedelta(days=tage)
+    zeit = jetzt - timedelta(days=tage)
     return (nachricht(an="kunde@example.org", betreff="AW: Angebot", datum=zeit,
                       kennung=f"<eigene-{tage}@example.org>",
                       roh_kopf={"In-Reply-To": bezug}), zeit)
@@ -4266,9 +4270,10 @@ def test_ohne_den_grund_wandert_die_post_in_den_archive_ordner(monkeypatch, tmp_
     def lauf():
         from imap_attrappe import ImapAttrappe
 
+        jetzt = datetime.now(timezone.utc)  # das Datum der CLI (#607)
         attrappe = ImapAttrappe(
-            {"INBOX": [_eingang_438("<a@example.org>")],
-             "Gesendete Elemente": [_antwort_438("<a@example.org>")]},
+            {"INBOX": [_eingang_438("<a@example.org>", jetzt=jetzt)],
+             "Gesendete Elemente": [_antwort_438("<a@example.org>", jetzt=jetzt)]},
             sonder={"INBOX": "", "Gesendete Elemente": "\\Sent", "Archiv": "\\Archive"},
             verschieben_erlaubt=True)
         monkeypatch.setattr(_postfach_modul, "IMAP_KLASSE", attrappe)
@@ -4687,6 +4692,8 @@ def _lauf_478(monkeypatch, eingang, *, gesendet=(), ordner=("Archiv",), **option
         # Der Wert der Attrappe, wie die Anzeige ihn nennt: `raeume_auf` verlangt ihn
         # mit UIDs und `machen` (Nachreview #502, Befund 2).
         optionen.setdefault("uidvalidity", attrappe.uidvalidity)
+    else:
+        optionen.setdefault("heute", _HEUTE_438.date())  # #607
     return attrappe, _ablage.raeume_auf("joe@example.org", wunsch=wunsch, machen=True,
                                         umgebung={}, **optionen)
 
@@ -4727,7 +4734,7 @@ def test_ohne_den_zweig_fuer_unbekannte_flags_wandert_die_mail(monkeypatch):
             verschieben_erlaubt=True, ohne_flags=True)
         monkeypatch.setattr(_postfach_modul, "IMAP_KLASSE", attrappe)
         bericht = _ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True,
-                                     umgebung={})
+                                     umgebung={}, heute=_HEUTE_438.date())
         _bleibt_im_eingang_478(attrappe, bericht, 1)
 
     probe()
@@ -6556,10 +6563,11 @@ def test_ohne_zugzeilen_im_grund_verschweigt_der_text_den_plan(monkeypatch):
     an der Ausgabe überhaupt.
     """
     from falzmarke import ablage as _ablage
-    from test_ablage import _antwort, _eingegangen, _postfach
+    from test_ablage import HEUTE, _antwort, _eingegangen, _postfach
 
     _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], faehigkeiten=("IMAP4REV1",))
-    bericht = _ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = _ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                 heute=HEUTE.date())
     (zug,) = bericht.zuege
     marke = f"UID {zug.uid} "
 
