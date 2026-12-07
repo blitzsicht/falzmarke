@@ -153,6 +153,20 @@ def test_der_bezug_zaehlt_kennungen_nicht_den_umbruch(monkeypatch, tmp_path, eml
         f"bezug {lage.postfach.bezug}, erwartet {erwartet}")
 
 
+@pytest.mark.parametrize("ist, soll, gleich", [
+    ("<a@example.org> <b@example.org>", "<b@example.org> <a@example.org>", False),
+    ("<a@example.org>\r\n <b@example.org>", "<a@example.org> <b@example.org>", True),
+    ("<b@example.org> <a@example.org> <b@example.org>", "<a@example.org> <b@example.org>", True),
+], ids=["andere-reihenfolge", "kontrolle-umbruch", "kontrolle-doppelt"])
+def test_der_bezug_zaehlt_die_reihenfolge_der_kennungen(ist, soll, gleich):
+    """Review von #606, Befund 6: `_gleicher_bezug` verglich als Menge. Bei einer
+    Kette ist die letzte Kennung die beantwortete Mail, und `<a> <b>` gegen
+    `<b> <a>` meint eine andere; als Menge galten beide als derselbe Bezug. Die
+    Kontrollen: Ein Umbruch und eine Doppelte an früherer Stelle ändern nichts."""
+    assert oeffnen._gleicher_bezug(ist, soll) is gleich, (
+        f"Bezug {ist!r} gegen {soll!r}: erwartet {gleich}")
+
+
 def test_ohne_proxy_bleibt_es_bei_compose_mit_grund(monkeypatch, felder):
     attrappe = ImapAttrappe(verbindungsfehler=ConnectionRefusedError(61, "refused"))
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)

@@ -80,9 +80,11 @@ GRENZE = 500
 SUCHGRENZE = 4 * GRENZE
 
 #: Die Kopfzeilen, die je Nachricht gelesen werden — nie der ganze Inhalt,
-#: bevor feststeht, dass der Empfänger passt.
-KOPFZEILEN = ("DATE", "FROM", "TO", "CC", "BCC", "SUBJECT", "IN-REPLY-TO", "X-FALZMARKE-FASSUNG",
-              "MESSAGE-ID")
+#: bevor feststeht, dass der Empfänger passt. `REFERENCES` für `ablage`: Seit der
+#: Nachlese von #602 steht die Kette einer Antwort dort und nicht mehr in
+#: `In-Reply-To` (Review von #606).
+KOPFZEILEN = ("DATE", "FROM", "TO", "CC", "BCC", "SUBJECT", "IN-REPLY-TO", "REFERENCES",
+              "X-FALZMARKE-FASSUNG", "MESSAGE-ID")
 
 
 class PostfachFehler(Exception):
@@ -272,12 +274,17 @@ def kennungen(wert: str) -> tuple[str, ...]:
     heißt: Der Feldwert, wie `kopf_aus` ihn liefert, ist kein Suchbegriff — es
     ist einer je Kennung (#438).
 
+    Eine doppelte Kennung steht an ihrer **letzten** Stelle. In einer Kette ist
+    die letzte die beantwortete Mail (RFC 5322, Abschnitt 3.6.4), und `eml.baue`
+    nimmt sie von hier für `In-Reply-To`. Mit der ersten Stelle wurde aus
+    `<a> <b> <a>` die Antwort auf `<b>` (Review von #606).
+
     Ohne spitze Klammern bleibt der zu einer Zeile zusammengezogene Wert die
     einzige Kennung. Ein Programm, das sie ohne Klammern schreibt, soll nicht
     stillschweigend aus der Zuordnung fallen.
     """
     roh = str(wert or "")
-    gefunden = tuple(dict.fromkeys(_KENNUNG.findall(roh)))
+    gefunden = tuple(reversed(dict.fromkeys(reversed(_KENNUNG.findall(roh)))))
     if gefunden:
         return gefunden
     eine = " ".join(roh.split())
@@ -379,6 +386,9 @@ class Kopf(NamedTuple):
     #: ist nur die erste; ob eine Mail von außerhalb kommt, hängt an allen
     #: (`gesendet.fremder_absender`, wie `fremderAbsender` in der Brücke, #506).
     absender: tuple[str, ...] = ()
+    #: `References`, roh: die Kette, in der die Nachricht steht. `ablage` räumt
+    #: mit ihr die älteren Mails einer beantworteten Kette (Review von #606).
+    bezuege: str = ""
 
 
 def _adressen(nachricht, *felder: str) -> tuple[str, ...]:
@@ -413,7 +423,8 @@ def kopf_aus(roh: bytes, uid: str, ankunft: datetime | None,
                 kennung=str(nachricht.get("Message-ID") or "").strip(),
                 empfaenger=empfaenger,
                 von=next(iter(absender), ""),
-                ankunft=ankunft, fahnen=fahnen, absender=absender)
+                ankunft=ankunft, fahnen=fahnen, absender=absender,
+                bezuege=str(nachricht.get("References") or "").strip())
 
 
 def _dekodiert(wert) -> str:

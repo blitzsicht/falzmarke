@@ -100,7 +100,10 @@ datum: 2026-08-25                       # wird NICHT übernommen — `lint` warn
 Klammern, kopiert aus dem Quelltext der Mail, nicht aus der Anzeige. Mehrere Kennungen,
 durch Leerzeichen getrennt, sind die Kette des Verlaufs, die beantwortete Mail zuletzt. Nur sie
 kommt in `In-Reply-To` und bekommt das Fähnchen; die ganze Kette steht in `References`
-(RFC 5322, Abschnitt 3.6.4). Ein Zeichen außerhalb von ASCII, etwa ein geschütztes Leerzeichen,
+(RFC 5322, Abschnitt 3.6.4), jede Kennung einmal. Steht eine doppelt, zählt ihre letzte Stelle.
+Steht zwischen den Kennungen etwas ohne spitze Klammern, ist das ein Fehler, in `lint` wie beim
+Bauen. `aufraeumen` legt nach dem Senden die Mails der ganzen Kette ab, die noch im Eingang liegen
+und kein Fähnchen tragen. Ein Zeichen außerhalb von ASCII, etwa ein geschütztes Leerzeichen,
 ist ein Fehler: Die Kopfzeile würde kodiert, und die Antwort fiele aus ihrem Verlauf.
 
 **`erledigt: ja` heißt: Diese Antwort schließt die Sache ab** (#549). Fehlt das Feld, setzt

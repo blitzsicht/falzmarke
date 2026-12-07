@@ -7039,7 +7039,7 @@ def _baustein_602():
     return yaml.safe_load(PROFIL_DATEI.read_text(encoding="utf-8")), _md.lies(QUELLE)
 
 
-def test_ohne_den_mengenvergleich_fehlt_der_bezug_bei_drei_kennungen(monkeypatch, tmp_path):
+def test_ohne_den_kennungsvergleich_fehlt_der_bezug_bei_drei_kennungen(monkeypatch, tmp_path):
     """Befund 1: `_gleicher_bezug` vergleicht wieder den Text."""
     from test_postfach_entwurf import MAIL as MAIL_602
     from test_postfach_entwurf import (
@@ -7052,24 +7052,28 @@ def test_ohne_den_mengenvergleich_fehlt_der_bezug_bei_drei_kennungen(monkeypatch
     probe(monkeypatch, tmp_path, eml_pfad, None, True)                     # Kontrolle
     monkeypatch.setattr(_oeffnen, "_gleicher_bezug", _zeile_ersetzt(
         _oeffnen, "_gleicher_bezug",
-        "return set(postfach.kennungen(ist)) == set(postfach.kennungen(soll))",
+        "return postfach.kennungen(ist) == postfach.kennungen(soll)",
         "return ist == soll"))
     with pytest.raises(AssertionError, match="bezug False, erwartet True"):
         probe(monkeypatch, tmp_path, eml_pfad, None, True)
 
 
-def test_ohne_die_ascii_pruefung_bleibt_ein_geschuetztes_leerzeichen_still(tmp_path, monkeypatch):
-    """Befund 2, `lint`: Die Bedingung für Nicht-ASCII fällt weg."""
+@pytest.mark.parametrize("wert", [
+    "<k@example.de>\u00a0<l@example.de>",
+    "<k@example.de>\u00a0",
+], ids=["dazwischen", "angehaengt"])
+def test_ohne_die_ascii_pruefung_bleibt_ein_geschuetztes_leerzeichen_still(tmp_path, monkeypatch,
+                                                                           wert):
+    """Befund 2, `lint`: Die Prüfung auf Nicht-ASCII fällt weg. Angehängt ist der
+    Fall aus dem Review von #606 (Befund 4): Dort kam die falsche Meldung."""
     from test_email_datenvertrag import (
         test_antwort_auf_ausserhalb_von_ascii_ist_ein_fehler as probe,
     )
 
-    wert = "<k@example.de> <l@example.de>"
     probe(tmp_path, wert, "U+00A0 an Stelle 15")                           # Kontrolle
-    monkeypatch.setattr(_lint, "pruefe_email_frontmatter", _zeile_ersetzt(
-        _lint, "pruefe_email_frontmatter",
-        "    elif antwort and (fremd := antwort_auf_nicht_ascii(str(antwort))):\n",
-        "    elif False:\n"))
+    monkeypatch.setattr(_lint, "antwort_auf_fehler", _zeile_ersetzt(
+        _lint, "antwort_auf_fehler",
+        "    fremd = antwort_auf_nicht_ascii(wert)\n", "    fremd = None\n"))
     with pytest.raises(AssertionError, match="Nicht-ASCII in antwort_auf blieb still"):
         probe(tmp_path, wert, "U+00A0 an Stelle 15")
 
@@ -7099,7 +7103,155 @@ def test_mit_der_ganzen_kette_in_in_reply_to_fehlt_das_faehnchen(befehl, monkeyp
 
     probe(befehl, monkeypatch, capsys, tmp_path)                            # Kontrolle
     monkeypatch.setattr(_eml, "baue", _zeile_ersetzt(
-        _eml, "baue", 'nachricht["In-Reply-To"] = teile[-1] if teile else kette',
-        'nachricht["In-Reply-To"] = kette'))
+        _eml, "baue", 'nachricht["In-Reply-To"] = teile[-1]',
+        'nachricht["In-Reply-To"] = " ".join(teile)'))
     with pytest.raises(AssertionError, match="kein oder falsches Fähnchen bei einer Kette"):
         probe(befehl, monkeypatch, capsys, tmp_path)
+
+
+# ── Review von #606, #608 und #611 ─────────────────────────────────────────
+#
+# Wie oben: je Befund eine gekippte Zeile im heutigen Code, erst die Probe als
+# Kontrolle, dann gekippt, und sie muss mit ihrer eigenen Meldung anschlagen.
+
+def test_mit_dem_ersten_vorkommen_antwortet_die_kette_auf_die_falsche_mail(monkeypatch):
+    """#606, Befund 1: `postfach.kennungen` behält wieder das erste Vorkommen."""
+    from falzmarke import postfach as _postfach_modul
+    from test_eml import test_eine_doppelte_kennung_zaehlt_an_ihrer_letzten_stelle as probe
+
+    profil, bloecke = _baustein_602()
+    probe(profil, bloecke)                                                  # Kontrolle
+    monkeypatch.setattr(_postfach_modul, "kennungen", _zeile_ersetzt(
+        _postfach_modul, "kennungen",
+        "gefunden = tuple(reversed(dict.fromkeys(reversed(_KENNUNG.findall(roh)))))",
+        "gefunden = tuple(dict.fromkeys(_KENNUNG.findall(roh)))"))
+    with pytest.raises(AssertionError, match="nicht die zuletzt genannte Mail"):
+        probe(profil, bloecke)
+
+
+def test_ohne_references_bleibt_die_aeltere_mail_der_kette_liegen(monkeypatch):
+    """#606, Befund 2: `ablage.plane` liest `References` nicht mehr mit."""
+    from falzmarke import ablage as _ablage
+    from falzmarke import postfach as _postfach_modul
+    from test_ablage import test_die_aeltere_mail_einer_kette_wandert_mit as probe
+
+    monkeypatch.setattr(_postfach_modul, "IMAP_KLASSE", _postfach_modul.IMAP_KLASSE)
+    probe()                                                                 # Kontrolle
+    monkeypatch.setattr(_ablage, "plane", _zeile_ersetzt(
+        _ablage, "plane", "+ postfach.kennungen(antwort.bezuege)", "+ ()"))
+    with pytest.raises(AssertionError, match="die ältere Mail der Kette blieb liegen"):
+        probe()
+
+
+def test_mit_der_alten_pruefung_baut_baue_eine_kennung_ohne_klammern(monkeypatch):
+    """#606, Befund 3: `baue` prüft wieder nur auf ASCII, wie bis zum Review."""
+    from falzmarke import eml as _eml
+    from test_eml import test_antwort_auf_ohne_spitze_klammern_baut_nicht as probe
+
+    profil, bloecke = _baustein_602()
+    probe(profil, bloecke, "a@example.de b@example.de")                     # Kontrolle
+    monkeypatch.setattr(_eml, "baue", _zeile_ersetzt(
+        _eml, "baue", "from falzmarke.lint import antwort_auf_fehler",
+        "from falzmarke.lint import antwort_auf_nicht_ascii as antwort_auf_fehler"))
+    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+        probe(profil, bloecke, "a@example.de b@example.de")
+
+
+def test_ohne_den_rest_der_kennungen_besteht_lint_eine_kette_mit_loch(monkeypatch, tmp_path):
+    """#606, Befund 3, `lint`: Was zwischen den Kennungen steht, zählt nicht mehr."""
+    from test_email_datenvertrag import test_antwort_auf_ist_eine_message_id as probe
+
+    wert = "<a@example.de> b@example.de <c@example.de>"
+    probe(tmp_path, wert, False)                                            # Kontrolle
+    monkeypatch.setattr(_lint, "antwort_auf_fehler", _zeile_ersetzt(
+        _lint, "antwort_auf_fehler", 'rest = _KENNUNG.sub(" ", wert).split()', "rest = []"))
+    with pytest.raises(AssertionError, match="erwartet ein Fehler"):
+        probe(tmp_path, wert, False)
+
+
+def test_mit_dem_rohen_wert_stehen_doppelte_in_references(monkeypatch):
+    """#606, Befund 5: `References` übernimmt den Frontmatter-Wert wieder roh."""
+    from falzmarke import eml as _eml
+    from test_eml import test_references_steht_aus_den_kennungen_nicht_roh as probe
+
+    profil, bloecke = _baustein_602()
+    fall = ("<a@example.de><b@example.de>", "<a@example.de> <b@example.de>")
+    probe(profil, bloecke, *fall)                                           # Kontrolle
+    monkeypatch.setattr(_eml, "baue", _zeile_ersetzt(
+        _eml, "baue", 'nachricht["References"] = " ".join(teile)',
+        'nachricht["References"] = kette'))
+    with pytest.raises(AssertionError, match="References nicht aus den Kennungen geschrieben"):
+        probe(profil, bloecke, *fall)
+
+
+def test_als_menge_verglichen_gilt_eine_andere_reihenfolge_als_derselbe_bezug(monkeypatch):
+    """#606, Befund 6: `_gleicher_bezug` vergleicht wieder als Menge."""
+    from test_postfach_entwurf import (
+        test_der_bezug_zaehlt_die_reihenfolge_der_kennungen as probe,
+    )
+
+    fall = ("<a@example.org> <b@example.org>", "<b@example.org> <a@example.org>", False)
+    probe(*fall)                                                            # Kontrolle
+    monkeypatch.setattr(_oeffnen, "_gleicher_bezug", _zeile_ersetzt(
+        _oeffnen, "_gleicher_bezug",
+        "return postfach.kennungen(ist) == postfach.kennungen(soll)",
+        "return set(postfach.kennungen(ist)) == set(postfach.kennungen(soll))"))
+    with pytest.raises(AssertionError, match="erwartet False"):
+        probe(*fall)
+
+
+def test_mit_der_echten_uhr_im_ausduennen_haengt_das_buch_am_kalender(monkeypatch, tmp_path):
+    """#611, Befund 1: `_anhaengen` dünnt wieder nach der echten Uhr aus."""
+    from falzmarke import eml as _eml
+    from falzmarke import entwurfsbuch as _buch
+    from test_entwurfsbuch import MAIL as MAIL_BUCH
+    from test_entwurfsbuch import test_das_ausduennen_beim_schreiben_nimmt_dasselbe_jetzt as probe
+
+    quelle = tmp_path / "mail.md"
+    quelle.write_text(MAIL_BUCH, encoding="utf-8")
+    pfad, _ = falzmarke.setze_email(quelle, tmp_path / "mail", profil_verzeichnis=PROFILE)
+    felder = _eml.entwurfsfelder(pfad)
+    probe(felder)                                                           # Kontrolle
+    _buch.BUCH_VORGABE.unlink()
+    monkeypatch.setattr(_buch, "_anhaengen", _zeile_ersetzt(
+        _buch, "_anhaengen", "_ausduennen(pfad, jetzt)", "_ausduennen(pfad)"))
+    with pytest.raises(AssertionError, match="dünnte nach der echten Uhr aus"):
+        probe(felder)
+
+
+def test_meldet_status_ohne_postfach_das_buch_als_verschwunden_wird_die_probe_rot(
+        monkeypatch, capsys):
+    """#611, Befund 2: Die Probe lief seit dem 08.11.2026 an der echten Uhr, und
+    ihr Eintrag lag außerhalb des Fensters von 14 Tagen. Gekippt: `status` meldet
+    ohne Postfach je Eintrag im Fenster ein VERSCHWUNDEN. An der echten Uhr wäre
+    `im_buch` 0 gewesen und die Probe trotz dieser Sabotage grün geblieben."""
+    from falzmarke import entwurfsbuch as _buch
+    from test_entwurfsbuch import test_ohne_postfach_ist_nichts_geprueft as probe
+
+    probe(monkeypatch, capsys)                                              # Kontrolle
+    _buch.BUCH_VORGABE.unlink()
+    monkeypatch.setattr(_buch, "zeilen", _zeile_ersetzt(
+        _buch, "zeilen", 'return ([f"NICHT GEPRÜFT  {bericht.adresse}: {bericht.grund}"]',
+        'return ([f"NICHT GEPRÜFT  {bericht.adresse}: {bericht.grund}"]'
+        ' + ["VERSCHWUNDEN"] * bericht.im_buch'))
+    with pytest.raises(AssertionError, match="ohne Postfach gilt ein Eintrag als verschwunden"):
+        probe(monkeypatch, capsys)
+
+
+def test_ohne_antwort_im_fenster_meldet_aufraeumen_null_von_null(monkeypatch, tmp_path, capsys):
+    """#608, Befund 1: Das Fenster von `plane` liegt hinter allen Antworten. Die
+    Probe suchte bis zum Review nur „Archiv“, und das steht auch in „0 von 0“."""
+    from falzmarke import ablage as _ablage
+    from falzmarke import postfach as _postfach_modul
+    from test_ablage import test_gegenprobe_ein_profil_allein_nennt_sein_ziel as probe
+
+    monkeypatch.setattr(_postfach_modul, "IMAP_KLASSE", _postfach_modul.IMAP_KLASSE)
+    kontrolle, gekippt = tmp_path / "kontrolle", tmp_path / "gekippt"
+    kontrolle.mkdir()
+    gekippt.mkdir()
+    probe(kontrolle, monkeypatch, capsys)                                   # Kontrolle
+    monkeypatch.setattr(_ablage, "plane", _zeile_ersetzt(
+        _ablage, "plane", "seit = heute - timedelta(days=seit_tagen)",
+        "seit = heute + timedelta(days=1)"))
+    with pytest.raises(AssertionError, match="0 von 0 Antworten"):
+        probe(gekippt, monkeypatch, capsys)

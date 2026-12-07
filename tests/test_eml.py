@@ -256,7 +256,9 @@ def test_in_reply_to_nennt_nur_die_beantwortete_mail(profil, bloecke, tmp_path, 
     geparst = _geparst(nachricht)
     assert geparst["In-Reply-To"] == eltern, (
         f"In-Reply-To nennt nicht nur die beantwortete Mail: {geparst['In-Reply-To']!r}")
-    assert geparst["References"].split() == kette.split()
+    # Die Kennungen, nicht die Wörter: `<a><b>` ist eine Liste aus zwei (RFC 5322)
+    # und steht seit dem Review von #606 getrennt in `References`.
+    assert geparst["References"].split() == re.findall(r"<[^<>\s]+>", kette)
     datei = tmp_path / "antwort.eml"
     datei.write_bytes(nachricht.as_bytes())
     assert eml.entwurfsfelder(datei)["antwort_auf"] == eltern
@@ -273,6 +275,49 @@ def test_antwort_auf_ausserhalb_von_ascii_baut_keine_kodierte_kennung(profil, bl
     selbst ab, mit Stelle und Zeichen (Nachlese #602)."""
     fremd = next(z for z in kette if not z.isascii())
     with pytest.raises(ValueError, match=re.escape(f"U+{ord(fremd):04X}")):
+        _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette})
+
+
+def test_eine_doppelte_kennung_zaehlt_an_ihrer_letzten_stelle(profil, bloecke):
+    """Review von #606, Befund 1: `postfach.kennungen` behielt das erste Vorkommen.
+    Aus `<a> <b> <a>`, einer Antwort auf `<a>`, wurde eine Antwort auf `<b>`,
+    und das Fähnchen saß an der falschen Mail."""
+    nachricht = _baue(profil, bloecke, kopf={
+        **KOPF, "antwort_auf": "<a@example.de> <b@example.de> <a@example.de>"})
+    geparst = _geparst(nachricht)
+    assert geparst["In-Reply-To"] == "<a@example.de>", (
+        f"In-Reply-To nennt nicht die zuletzt genannte Mail: {geparst['In-Reply-To']!r}")
+    assert geparst["References"] == "<b@example.de> <a@example.de>"
+
+
+@pytest.mark.parametrize("kette, references", [
+    ("<a@example.de><b@example.de>", "<a@example.de> <b@example.de>"),
+    ("<a@example.de> <b@example.de> <b@example.de>", "<a@example.de> <b@example.de>"),
+    ("<a@example.de>   <b@example.de>", "<a@example.de> <b@example.de>"),
+], ids=["ohne-leerraum", "doppelt", "mehr-leerraum"])
+def test_references_steht_aus_den_kennungen_nicht_roh(profil, bloecke, kette, references):
+    """Review von #606, Befund 5: `References` übernahm den Frontmatter-Wert roh,
+    mit Doppelten und ohne Leerraum zwischen zwei Kennungen. Geprüft werden die
+    Rohbytes; der Parser zöge `<a><b>` beim Lesen nicht auseinander."""
+    roh = _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette}).as_bytes()
+    assert _rohkopf(roh, b"References") == [b"References: " + references.encode()], (
+        f"References nicht aus den Kennungen geschrieben: {_rohkopf(roh, b'References')}")
+    assert _rohkopf(roh, b"In-Reply-To") == [b"In-Reply-To: <b@example.de>"]
+
+
+@pytest.mark.parametrize("kette", [
+    "a@example.de b@example.de",
+    "<a@example.de> b@example.de",
+    "<a@example.de>>",
+    "<>",
+    "   ",
+], ids=["ohne-klammern", "eine-ohne-klammern", "klammer-zu-viel", "leer-in-klammern",
+        "nur-leerraum"])
+def test_antwort_auf_ohne_spitze_klammern_baut_nicht(profil, bloecke, kette):
+    """Review von #606, Befund 3: Ein Wert ohne spitze Klammern landete ganz in
+    `In-Reply-To`. `lint` meldete ihn, `dienst.email` lintet aber nicht. `baue`
+    lehnt jetzt mit demselben Satz ab wie `lint`."""
+    with pytest.raises(ValueError, match="ist keine Message-ID"):
         _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette})
 
 

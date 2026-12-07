@@ -1053,21 +1053,27 @@ def baue(kopf: dict, profil: dict, quelle_md: str, bloecke, *,
         kette = str(kopf["antwort_auf"])
         # Ein Zeichen außerhalb von ASCII ließe die Richtlinie die ganze Kopfzeile
         # kodieren, gültige Kennungen eingeschlossen, und die Antwort fiele aus
-        # ihrem Verlauf; unter 3.14.7 bricht `as_bytes` ganz ab. `lint` meldet es
-        # vorher; hier steht es für `dienst.email`, das nicht lintet (Nachlese #602).
-        from falzmarke.lint import antwort_auf_nicht_ascii
+        # ihrem Verlauf; unter 3.14.7 bricht `as_bytes` ganz ab (Nachlese #602).
+        # Ein Wert ohne spitze Klammern landete ganz in `In-Reply-To` (Review von
+        # #606). `lint` meldet beides vorher; hier steht es für `dienst.email`,
+        # das nicht lintet.
+        from falzmarke.lint import antwort_auf_fehler
 
-        fremd = antwort_auf_nicht_ascii(kette)
+        fremd = antwort_auf_fehler(kette)
         if fremd:
             raise ValueError(f"`antwort_auf`: {fremd[0]}. Korrektur: {fremd[1]}.")
         # RFC 5322, Abschnitt 3.6.4: `In-Reply-To` nennt die beantwortete Mail,
         # `References` die ganze Kette. Mehrere Kennungen in `antwort_auf` sind
-        # die Kette, die beantwortete zuletzt (Nachlese #602).
+        # die Kette, die beantwortete zuletzt (Nachlese #602). `kennungen` nimmt
+        # eine doppelte an ihrer letzten Stelle, und `References` wird aus den
+        # Kennungen neu geschrieben, nicht roh übernommen: ohne Doppelte, je
+        # zwei durch ein Leerzeichen getrennt, mit `In-Reply-To` am Ende (Review
+        # von #606).
         from falzmarke.postfach import kennungen
 
         teile = kennungen(kette)
-        nachricht["In-Reply-To"] = teile[-1] if teile else kette
-        nachricht["References"] = kette
+        nachricht["In-Reply-To"] = teile[-1]
+        nachricht["References"] = " ".join(teile)
 
     # Date immer — RFC 5322 führt es als Pflichtfeld, und ein fehlendes zeigt
     # das Mailprogramm beim Weiterleiten als „(null), (null)“ im Text an (#236).
