@@ -7026,3 +7026,80 @@ def test_ohne_das_abfangen_endet_das_skript_mit_traceback(tmp_path, monkeypatch,
     with pytest.raises(pflicht_checks.Workflowfehler):
         tpc.test_das_skript_meldet_einen_unbrauchbaren_workflow_statt_abzustuerzen(
             tmp_path, monkeypatch, capsys)
+
+
+# ── Nachlese #602: Kennungen in In-Reply-To und References ─────────────────
+#
+# Je Befund eine gekippte Zeile im heutigen Code. Jede Probe läuft erst als
+# Kontrolle, dann gekippt, und muss dort mit ihrer eigenen Meldung anschlagen.
+
+def _baustein_602():
+    from test_eml import PROFIL_DATEI, QUELLE
+
+    return yaml.safe_load(PROFIL_DATEI.read_text(encoding="utf-8")), _md.lies(QUELLE)
+
+
+def test_ohne_den_mengenvergleich_fehlt_der_bezug_bei_drei_kennungen(monkeypatch, tmp_path):
+    """Befund 1: `_gleicher_bezug` vergleicht wieder den Text."""
+    from test_postfach_entwurf import MAIL as MAIL_602
+    from test_postfach_entwurf import (
+        test_der_bezug_zaehlt_kennungen_nicht_den_umbruch as probe,
+    )
+
+    quelle = tmp_path / "antwort.md"
+    quelle.write_text(MAIL_602, encoding="utf-8")
+    eml_pfad, _ = falzmarke.setze_email(quelle, tmp_path / "antwort", profil_verzeichnis=PROFILE)
+    probe(monkeypatch, tmp_path, eml_pfad, None, True)                     # Kontrolle
+    monkeypatch.setattr(_oeffnen, "_gleicher_bezug", _zeile_ersetzt(
+        _oeffnen, "_gleicher_bezug",
+        "return set(postfach.kennungen(ist)) == set(postfach.kennungen(soll))",
+        "return ist == soll"))
+    with pytest.raises(AssertionError, match="bezug False, erwartet True"):
+        probe(monkeypatch, tmp_path, eml_pfad, None, True)
+
+
+def test_ohne_die_ascii_pruefung_bleibt_ein_geschuetztes_leerzeichen_still(tmp_path, monkeypatch):
+    """Befund 2, `lint`: Die Bedingung für Nicht-ASCII fällt weg."""
+    from test_email_datenvertrag import (
+        test_antwort_auf_ausserhalb_von_ascii_ist_ein_fehler as probe,
+    )
+
+    wert = "<k@example.de> <l@example.de>"
+    probe(tmp_path, wert, "U+00A0 an Stelle 15")                           # Kontrolle
+    monkeypatch.setattr(_lint, "pruefe_email_frontmatter", _zeile_ersetzt(
+        _lint, "pruefe_email_frontmatter",
+        "    elif antwort and (fremd := antwort_auf_nicht_ascii(str(antwort))):\n",
+        "    elif False:\n"))
+    with pytest.raises(AssertionError, match="Nicht-ASCII in antwort_auf blieb still"):
+        probe(tmp_path, wert, "U+00A0 an Stelle 15")
+
+
+def test_ohne_die_ablehnung_baut_baue_eine_kodierte_kennung(monkeypatch):
+    """Befund 2, `eml.baue`: Der Wert geht wieder an die Richtlinie durch."""
+    from falzmarke import eml as _eml
+    from test_eml import (
+        test_antwort_auf_ausserhalb_von_ascii_baut_keine_kodierte_kennung as probe,
+    )
+
+    profil, bloecke = _baustein_602()
+    probe(profil, bloecke, "<märz@example.de>")                              # Kontrolle
+    monkeypatch.setattr(_eml, "baue", _zeile_ersetzt(
+        _eml, "baue", "        if fremd:\n", "        if False:\n"))
+    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+        probe(profil, bloecke, "<märz@example.de>")
+
+
+def test_mit_der_ganzen_kette_in_in_reply_to_fehlt_das_faehnchen(befehl, monkeypatch, capsys,
+                                                                  tmp_path):
+    """Befund 4: `In-Reply-To` trägt wieder die ganze Kette."""
+    from falzmarke import eml as _eml
+    from test_postfach_entwurf import (
+        test_befehl_mit_kette_setzt_das_faehnchen_an_der_letzten as probe,
+    )
+
+    probe(befehl, monkeypatch, capsys, tmp_path)                            # Kontrolle
+    monkeypatch.setattr(_eml, "baue", _zeile_ersetzt(
+        _eml, "baue", 'nachricht["In-Reply-To"] = teile[-1] if teile else kette',
+        'nachricht["In-Reply-To"] = kette'))
+    with pytest.raises(AssertionError, match="kein oder falsches Fähnchen bei einer Kette"):
+        probe(befehl, monkeypatch, capsys, tmp_path)

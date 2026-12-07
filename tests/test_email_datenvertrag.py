@@ -190,6 +190,31 @@ def test_antwort_auf_ist_eine_message_id(tmp_path, wert, sauber):
     assert ("antwort_auf" in regeln(bericht)) != sauber
 
 
+@pytest.mark.parametrize("wert, zeichen", [
+    ("<k@example.de> <l@example.de>", "U+00A0 an Stelle 15"),
+    ("<märz@example.de>", "U+00E4 an Stelle 3"),
+    ("<k@example.de> <l@example.de>", None),
+], ids=["geschuetztes-leerzeichen", "umlaut", "kontrolle-ascii"])
+def test_antwort_auf_ausserhalb_von_ascii_ist_ein_fehler(tmp_path, wert, zeichen):
+    """Ein geschütztes Leerzeichen aus der Anzeige eines Mailprogramms ließ die
+    ganze Kopfzeile kodieren, gültige Kennungen eingeschlossen, und die Antwort
+    fiel aus ihrem Verlauf. `lint` ließ den Wert durch, weil er mit `<` beginnt
+    und mit `>` endet (Nachlese #602). Die Kontrolle: eine Kette aus ASCII
+    bleibt sauber."""
+    bericht = linte(tmp_path, MAIL + f'antwort_auf: "{wert}"\n')
+    befunde = [b for b in bericht.befunde if b.regel == "antwort_auf"]
+    if zeichen is None:
+        assert befunde == [], bericht.als_text("nachricht.md")
+        return
+    assert befunde, f"Nicht-ASCII in antwort_auf blieb still: {wert!r}"
+    (befund,) = befunde
+    assert befund.schwere == lint_modul.FEHLER
+    assert f"das Zeichen {zeichen.split()[0]}" in befund.meldung
+    assert f"an Stelle {zeichen.split()[-1]}" in befund.meldung
+    assert "nur aus ASCII" in befund.meldung and "Verlauf" in befund.meldung
+    assert "geschütztes Leerzeichen" in befund.korrektur
+
+
 @pytest.mark.parametrize("wert, sauber", [
     ("ja", True), ("nein", True), ("Ja", True), ("true", True), ("yes", True), ("false", True),
     ('"yes"', False), ("1", False), ("0", False), ("vielleicht", False), ("", False),
