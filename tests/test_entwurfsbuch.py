@@ -757,7 +757,10 @@ def test_das_buch_ist_nur_fuer_das_eigene_konto_lesbar(monkeypatch, felder, umas
 @nur_unix
 def test_ein_buch_aus_einer_frueheren_fassung_wird_nachgezogen(monkeypatch, felder, umask_022):
     """Die Rechte zieht erst das Schreiben nach — vorhandene Zeilen bleiben."""
-    _buch(_eintrag(900))
+    # Relativ zur echten Uhr: Das Schreiben dünnt das Buch mit dem echten Datum aus
+    # (`_ausduennen` ohne `jetzt`, 56 Tage). Mit `JETZT` fiel der Eintrag ab dem
+    # 20.12.2026 heraus, und der Test meldete eine verlorene Zeile (#609).
+    _buch(_eintrag(900, zeit=datetime.now(timezone.utc) - timedelta(hours=3)))
     buch = entwurfsbuch.BUCH_VORGABE
     os.chmod(buch, 0o644)
     assert _rechte(buch) == 0o644, "die Vorbedingung des Tests stimmt nicht"
