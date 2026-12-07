@@ -629,12 +629,17 @@ def raeume_auf(adresse: str, *, wunsch: str | None = None, seit_tagen: int = SEI
                machen: bool = False, umgebung: Mapping[str, str] | None = None,
                frist: float = FRIST_S, uids: list[str] | None = None,
                trotz_faehnchen: bool = False, uidvalidity: str | None = None,
-               faehnchen_weg: bool = False) -> Bericht:
+               faehnchen_weg: bool = False, heute: date | None = None) -> Bericht:
     """Ein Absender, von der Anmeldung bis zum Zug. Ohne `machen` wird nur gelesen.
 
     Mit `uids` sind es genau diese Eingangsmails statt der beantworteten, und
     `uidvalidity` ist dann der Wert, den die Anzeige nannte (#495).
     `faehnchen_weg` gilt nur mit `uids` (#566).
+
+    `heute` geht an `plane` und gilt wie `seit_tagen` nur ohne `uids`. Ohne
+    Angabe ist es das echte Datum; die CLI gibt keins mit. Ein Test, der seine
+    Mails um ein festes Datum baut, muss es durchreichen: Bis #607 nahm der Lauf
+    das echte, und ab dem 27.11.2026 fielen die Testantworten aus dem Fenster.
     """
     bericht = Bericht(adresse=adresse, ziel=None, grund=None, seit=None, antworten=0,
                       nicht_im_eingang=0, zuege=(), verschoben=0, benannt=uids is not None,
@@ -668,7 +673,7 @@ def raeume_auf(adresse: str, *, wunsch: str | None = None, seit_tagen: int = SEI
                                         uidvalidity=uidvalidity, machen=machen)
                 bericht = bericht._replace(faehnchen_weg=faehnchen_weg)
             else:
-                bericht = plane(sitzung, wunsch=wunsch, seit_tagen=seit_tagen,
+                bericht = plane(sitzung, wunsch=wunsch, seit_tagen=seit_tagen, heute=heute,
                                 trotz_faehnchen=trotz_faehnchen)
             if not machen or bericht.grund or not bericht.zuege:
                 return bericht
