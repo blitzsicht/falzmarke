@@ -15,7 +15,7 @@ import pytest
 
 from falzmarke import ablage, postfach
 from falzmarke import cli as falzmarke
-from test_ablage import _jahr_lage, _mit_fahnen, _neu_nummeriert, _offen, _postfach, _uids
+from test_ablage import HEUTE, _jahr_lage, _mit_fahnen, _neu_nummeriert, _offen, _postfach, _uids
 
 # Der Wächter in `conftest.py` ersetzt `imaplib.IMAP4.__init__` für jeden Test. Dieser Fall will
 # echtes `imaplib` gegen einen Socket auf 127.0.0.1 — den Wert hält deshalb die Fassung, die beim
@@ -122,7 +122,7 @@ def test_am_select_nennt_der_wechselgrund_ebenfalls_uidvalidity():
 
     attrappe.uid = uid
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert "kein weiterer Zug geht hinaus" in bericht.grund
     assert "--uidvalidity" in _schluss(bericht.grund), bericht.grund
 
