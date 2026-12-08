@@ -548,6 +548,12 @@ def test_status_aendert_nichts_im_postfach(monkeypatch):
 
 
 def test_ohne_postfach_ist_nichts_geprueft(monkeypatch, capsys):
+    """Der Eintrag liegt drei Stunden vor `JETZT`, und `status` misst sein Fenster
+    von 14 Tagen an der Uhr des Moduls. Ohne `_Uhr` war das die echte: Ab dem
+    08.11.2026 lag der Eintrag außerhalb, und die letzte Zeile konnte nicht mehr
+    rot werden (Review von #611). Dass sie es kann, zeigt die Gegenprobe darunter
+    und `test_gegenbeweis.py`."""
+    monkeypatch.setattr(entwurfsbuch, "datetime", _Uhr)
     monkeypatch.setattr(postfach, "IMAP_KLASSE", ImapAttrappe(
         verbindungsfehler=ConnectionRefusedError(61, "Connection refused")))
     _buch(_eintrag(150))
@@ -555,7 +561,44 @@ def test_ohne_postfach_ist_nichts_geprueft(monkeypatch, capsys):
     ausgabe = capsys.readouterr()
     assert code == falzmarke.EXIT_UMGEBUNG
     assert ausgabe.err.startswith(f"NICHT GEPRÜFT  {VON}")
-    assert "VERSCHWUNDEN" not in ausgabe.out + ausgabe.err
+    assert "VERSCHWUNDEN" not in ausgabe.out + ausgabe.err, \
+        "ohne Postfach gilt ein Eintrag als verschwunden"
+
+
+def test_gegenprobe_ein_leeres_postfach_meldet_denselben_eintrag_als_verschwunden(
+        monkeypatch, capsys):
+    """Derselbe Eintrag zur selben Uhr, nur ist das Postfach erreichbar und leer.
+    Dann steht `VERSCHWUNDEN` da: Der Eintrag liegt im Fenster, und die Probe
+    darüber prüft etwas. Ohne `_Uhr` bliebe auch diese Ausgabe leer."""
+    monkeypatch.setattr(entwurfsbuch, "datetime", _Uhr)
+    _postfach(monkeypatch)
+    _buch(_eintrag(150))
+    code = falzmarke.main(["status", "--absender", VON])
+    ausgabe = capsys.readouterr()
+    assert code == falzmarke.EXIT_OK, ausgabe.err
+    assert "VERSCHWUNDEN" in ausgabe.out, ausgabe.out
+
+
+def test_das_ausduennen_beim_schreiben_nimmt_dasselbe_jetzt(felder):
+    """Review von #611, Befund 1: `eintragen` stempelte die Zeile mit `jetzt`,
+    `_anhaengen` dünnte das Buch aber nach der echten Uhr aus. Ein Test mit
+    festem Datum hing so wieder am Kalender. Die zweite Hälfte zeigt, dass
+    `jetzt` das Ausdünnen wirklich steuert."""
+    frueh = datetime(2020, 1, 1, 12, 0, tzinfo=timezone.utc)
+    spaeter = frueh + timedelta(days=entwurfsbuch.AUFBEWAHRUNG_TAGE + 1)
+
+    def schreiben(jetzt):
+        assert entwurfsbuch.eintragen_ungewiss(VON, ENTWUERFE, felder, grund="Probe",
+                                               umgebung={}, jetzt=jetzt) == ""
+        return [json.loads(z)["zeit"] for z in
+                entwurfsbuch.BUCH_VORGABE.read_text(encoding="utf-8").splitlines()]
+
+    schreiben(frueh)
+    zeiten = schreiben(frueh + timedelta(days=1))
+    assert len(zeiten) == 2, f"das Schreiben dünnte nach der echten Uhr aus: {zeiten}"
+    assert schreiben(spaeter) == [
+        (frueh + timedelta(days=1)).isoformat(timespec="seconds"),
+        spaeter.isoformat(timespec="seconds")]
 
 
 def test_json_fuer_sitzungen(monkeypatch, capsys):
@@ -757,7 +800,10 @@ def test_das_buch_ist_nur_fuer_das_eigene_konto_lesbar(monkeypatch, felder, umas
 @nur_unix
 def test_ein_buch_aus_einer_frueheren_fassung_wird_nachgezogen(monkeypatch, felder, umask_022):
     """Die Rechte zieht erst das Schreiben nach — vorhandene Zeilen bleiben."""
-    _buch(_eintrag(900))
+    # Relativ zur echten Uhr: Das Schreiben dünnt das Buch mit dem echten Datum aus
+    # (`_ausduennen` ohne `jetzt`, 56 Tage). Mit `JETZT` fiel der Eintrag ab dem
+    # 20.12.2026 heraus, und der Test meldete eine verlorene Zeile (#609).
+    _buch(_eintrag(900, zeit=datetime.now(timezone.utc) - timedelta(hours=3)))
     buch = entwurfsbuch.BUCH_VORGABE
     os.chmod(buch, 0o644)
     assert _rechte(buch) == 0o644, "die Vorbedingung des Tests stimmt nicht"

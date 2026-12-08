@@ -184,10 +184,49 @@ def test_datum_in_einer_mail_ist_eine_warnung_kein_fehler(tmp_path):
     ("<kennung@example.de>", True),
     ("kennung@example.de", False),
     ("<kennung@example.de", False),
+    ("<a@example.de> <b@example.de>", True),
+    ("<a@example.de><b@example.de>", True),
+    ("<a@example.de> b@example.de <c@example.de>", False),
+    ("<a@example.de>>", False),
 ])
 def test_antwort_auf_ist_eine_message_id(tmp_path, wert, sauber):
+    """Bis zum Review von #606 reichten `<` vorn und `>` hinten: Eine Kennung
+    ohne Klammern in der Mitte einer Kette ging durch. Zwei Kennungen ohne
+    Leerraum dazwischen sind nach RFC 5322 eine gültige Liste."""
     bericht = linte(tmp_path, MAIL + f'antwort_auf: "{wert}"\n')
-    assert ("antwort_auf" in regeln(bericht)) != sauber
+    assert ("antwort_auf" in regeln(bericht)) != sauber, (
+        f"antwort_auf {wert!r}: erwartet {'sauber' if sauber else 'ein Fehler'}")
+
+
+@pytest.mark.parametrize("wert, zeichen", [
+    ("<k@example.de> <l@example.de>", "U+00A0 an Stelle 15"),
+    ("<märz@example.de>", "U+00E4 an Stelle 3"),
+    ("<k@example.de>\u00a0", "U+00A0 an Stelle 15"),
+    ("\u00a0<k@example.de>", "U+00A0 an Stelle 1"),
+    ("<k@example.de> <l@example.de>", None),
+], ids=["geschuetztes-leerzeichen", "umlaut", "angehaengt", "vorangestellt", "kontrolle-ascii"])
+def test_antwort_auf_ausserhalb_von_ascii_ist_ein_fehler(tmp_path, wert, zeichen):
+    """Ein geschütztes Leerzeichen aus der Anzeige eines Mailprogramms ließ die
+    ganze Kopfzeile kodieren, gültige Kennungen eingeschlossen, und die Antwort
+    fiel aus ihrem Verlauf. `lint` ließ den Wert durch, weil er mit `<` beginnt
+    und mit `>` endet (Nachlese #602). Die Kontrolle: eine Kette aus ASCII
+    bleibt sauber.
+
+    Steht das Zeichen am Rand, endete der Wert nicht mehr auf `>`, und die
+    Meldung sprach von spitzen Klammern statt vom Zeichen (Review von #606,
+    Befund 4). Die ASCII-Prüfung kommt jetzt zuerst."""
+    bericht = linte(tmp_path, MAIL + f'antwort_auf: "{wert}"\n')
+    befunde = [b for b in bericht.befunde if b.regel == "antwort_auf"]
+    if zeichen is None:
+        assert befunde == [], bericht.als_text("nachricht.md")
+        return
+    assert befunde, f"Nicht-ASCII in antwort_auf blieb still: {wert!r}"
+    (befund,) = befunde
+    assert befund.schwere == lint_modul.FEHLER
+    assert f"das Zeichen {zeichen.split()[0]}" in befund.meldung
+    assert f"an Stelle {zeichen.split()[-1]}" in befund.meldung
+    assert "nur aus ASCII" in befund.meldung and "Verlauf" in befund.meldung
+    assert "geschütztes Leerzeichen" in befund.korrektur
 
 
 @pytest.mark.parametrize("wert, sauber", [

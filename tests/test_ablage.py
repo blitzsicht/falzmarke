@@ -37,14 +37,21 @@ def _klasse_zurueck(monkeypatch):
     yield
 
 
-def _eingegangen(kennung=QUELLE, betreff="Angebot S1", tage=5):
-    zeit = HEUTE - timedelta(days=tage)
+def _eingegangen(kennung=QUELLE, betreff="Angebot S1", tage=5, *, jetzt=HEUTE):
+    zeit = jetzt - timedelta(days=tage)
     return (nachricht(an="joe@example.org", von="kunde@example.org", betreff=betreff,
                       datum=zeit, kennung=kennung), zeit)
 
 
-def _antwort(auf=QUELLE, betreff="AW: Angebot S1", tage=1):
-    zeit = HEUTE - timedelta(days=tage)
+def _antwort(auf=QUELLE, betreff="AW: Angebot S1", tage=1, *, jetzt=HEUTE):
+    """Eine gesendete Antwort, `tage` vor `jetzt`.
+
+    `plane` und `raeume_auf` bekommen dazu `heute=HEUTE.date()`. Ohne das
+    misst das Fenster von 30 Tagen am echten Datum, und ab dem 27.11.2026 lag
+    keine dieser Antworten mehr darin (#607). Die CLI gibt kein Datum mit:
+    Tests über `falzmarke.main` legen ihre Mails deshalb um `jetzt` = echte Zeit.
+    """
+    zeit = jetzt - timedelta(days=tage)
     return (nachricht(an="kunde@example.org", betreff=betreff, datum=zeit,
                       kennung=f"<eigene-{tage}@example.org>", kopf={"In-Reply-To": auf}), zeit)
 
@@ -148,7 +155,8 @@ def test_ungueltiger_servername_als_ablage_wandert_und_steht_wie_geliefert():
     """Ohne `{jahr}`: `_ziel_vorab` und das MOVE zeigen den Servernamen."""
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
                             sonder={"INBOX": "", "Gesendete Elemente": "\\Sent", UNGUELTIG: ""})
-    bericht = ablage.raeume_auf("joe@example.org", wunsch=UNGUELTIG, machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch=UNGUELTIG, machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.grund is None and bericht.verschoben == 1
     assert ablage.als_json(bericht)["ablage"] == UNGUELTIG
     assert [b[1:] for b in attrappe.befehle("UID MOVE")] == [("101", f'"{UNGUELTIG}"')]
@@ -503,7 +511,8 @@ def test_eine_unsendbare_kennung_ist_kein_laengst_weggeraeumt():
     with sitzung:
         bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
     assert (bericht.antworten, bericht.nicht_im_eingang, bericht.grund) == (1, 0, None)
-    assert any("1 Kennungen in `In-Reply-To` übersprungen" in h for h in bericht.hinweise)
+    assert any("1 Kennungen in `In-Reply-To` oder `References` übersprungen" in h
+               for h in bericht.hinweise)
     assert ablage.als_json(bericht)["hinweise"] == list(bericht.hinweise)
 
 
@@ -532,6 +541,61 @@ def test_eine_antwort_zaehlt_erst_als_erledigt_wenn_keine_kennung_traf():
     with sitzung:
         bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
     assert len(bericht.zuege) == 1 and bericht.nicht_im_eingang == 0
+
+
+# ── Die Kette in `References` (Review von #606) ───────────────────────────
+
+def _antwort_mit_kette(*, in_reply_to, references, tage=1):
+    """Eine Antwort, wie `eml.baue` sie seit der Nachlese von #602 schreibt:
+    `In-Reply-To` nennt die beantwortete Mail, `References` die Kette."""
+    zeit = HEUTE - timedelta(days=tage)
+    kopf = {"References": references}
+    if in_reply_to:
+        kopf["In-Reply-To"] = in_reply_to
+    return (nachricht(an="kunde@example.org", betreff="AW: Kette", datum=zeit,
+                      kennung=f"<eigene-{tage}@example.org>", kopf=kopf), zeit)
+
+
+def test_die_aeltere_mail_einer_kette_wandert_mit():
+    """Bis zur Nachlese von #602 stand die ganze Kette aus `antwort_auf` in
+    `In-Reply-To`, und jede ihrer Mails wanderte. Danach nannte `In-Reply-To`
+    nur die beantwortete, und die ältere blieb im Eingang liegen. Jetzt zählt
+    `References` mit."""
+    alt, neu = "<kette-1@example.org>", "<kette-2@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_eingegangen(kennung=alt, betreff="Erste", tage=6),
+                 _eingegangen(kennung=neu, betreff="Zweite", tage=3)],
+        gesendet=[_antwort_mit_kette(in_reply_to=neu, references=f"{alt} {neu}")])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert sorted(z.kennung for z in bericht.zuege) == [alt, neu], (
+        f"die ältere Mail der Kette blieb liegen: {[z.kennung for z in bericht.zuege]}")
+    assert bericht.nicht_im_eingang == 0
+
+
+def test_ohne_in_reply_to_raeumt_references_nichts_auf():
+    """Die Grenze: `References` wird nur bei einer Antwort gelesen. Eine Mail
+    ohne `In-Reply-To` beantwortet nichts, auch wenn sie eine Kette nennt."""
+    alt = "<kette-1@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_eingegangen(kennung=alt, betreff="Erste", tage=6)],
+        gesendet=[_antwort_mit_kette(in_reply_to="", references=alt)])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert (bericht.antworten, bericht.zuege) == (0, ())
+
+
+def test_eine_aeltere_mail_der_kette_mit_faehnchen_bleibt_liegen():
+    """Über `References` gefunden gilt dieselbe Sperre wie über `In-Reply-To`."""
+    alt, neu = "<kette-1@example.org>", "<kette-2@example.org>"
+    _, sitzung = _postfach(
+        eingang=[_mit_fahnen(_eingegangen(kennung=alt, betreff="Erste", tage=6), "\\Flagged"),
+                 _eingegangen(kennung=neu, betreff="Zweite", tage=3)],
+        gesendet=[_antwort_mit_kette(in_reply_to=neu, references=f"{alt} {neu}")])
+    with sitzung:
+        bericht = ablage.plane(sitzung, wunsch="Archiv", heute=HEUTE.date())
+    assert [z.kennung for z in bericht.zuege] == [neu]
+    assert [liegt.zug.kennung for liegt in bericht.liegen] == [alt]
 
 
 def test_eine_gekappte_suche_im_gesendet_ordner_wird_gemeldet(monkeypatch):
@@ -569,7 +633,7 @@ def test_ohne_machen_bewegt_der_lauf_nichts():
     """Die Abnahmezeile „ein Lauf ohne --machen verändert kein Postfach“."""
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()])
     vorher = len(attrappe.ordner["INBOX"]), len(attrappe.ordner["Archiv"])
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={}, heute=HEUTE.date())
     assert len(bericht.zuege) == 1 and bericht.verschoben == 0
     assert not attrappe.befehle("UID MOVE")
     assert not attrappe.befehle("SELECT"), "gewählt wurde nur lesend"
@@ -581,7 +645,8 @@ def test_mit_machen_wandert_genau_die_beantwortete_nachricht():
                          datum=HEUTE - timedelta(days=2), kennung="<offen@example.org>"),
                HEUTE - timedelta(days=2))
     attrappe, _ = _postfach(eingang=[_eingegangen(), anderes], gesendet=[_antwort()])
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.verschoben == 1
     (zug,) = attrappe.befehle("UID MOVE")
     assert zug[2] == '"Archiv"'
@@ -594,8 +659,10 @@ def test_mit_machen_wandert_genau_die_beantwortete_nachricht():
 def test_der_zweite_lauf_verschiebt_nichts_mehr():
     """Idempotenz kommt aus dem Postfach, nicht aus einer Zustandsdatei."""
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()])
-    erst = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
-    zweit = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    erst = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                             heute=HEUTE.date())
+    zweit = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                              heute=HEUTE.date())
     assert erst.verschoben == 1 and zweit.verschoben == 0
     assert zweit.zuege == () and zweit.nicht_im_eingang == 1
     assert len(attrappe.befehle("UID MOVE")) == 1
@@ -604,7 +671,8 @@ def test_der_zweite_lauf_verschiebt_nichts_mehr():
 def test_ohne_move_in_capability_wird_nichts_nachgebaut():
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
                             faehigkeiten=("IMAP4REV1",))
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert "CAPABILITY kein MOVE" in bericht.grund
     assert not attrappe.befehle("UID MOVE")
     assert len(attrappe.ordner["INBOX"]) == 1
@@ -617,7 +685,8 @@ def test_scheitert_der_zug_bleiben_die_gefundenen_nachrichten_sichtbar():
     `except` den fertigen Plan samt UIDs (#438).
     """
     _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], faehigkeiten=("IMAP4REV1",))
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert "CAPABILITY kein MOVE" in bericht.grund
     assert bericht.antworten == 1 and len(bericht.zuege) == 1, \
         "der Grund hat den Plan mitgenommen"
@@ -630,7 +699,8 @@ def test_scheitert_der_zug_stehen_die_uids_auch_im_text():
     `NICHT GEPRÜFT …`, und die UIDs standen nur im JSON.
     """
     _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], faehigkeiten=("IMAP4REV1",))
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     (zug,) = bericht.zuege
     text = ablage.zeilen(bericht)
     assert text[0].startswith("NICHT GEPRÜFT"), "der Grund muss vorn stehen, er geht auf stderr"
@@ -660,7 +730,8 @@ def test_bricht_uid_move_selbst_ab_bleibt_offen_was_bewegt_ist(monkeypatch):
         return echtes_uid(befehl, *args)
 
     monkeypatch.setattr(attrappe, "uid", move_bricht_ab)
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert "Verbindung getrennt" in bericht.grund
     assert bericht.zug_gesendet is True and ablage.als_json(bericht)["zug_gesendet"] is True
     assert ablage.zeilen(bericht)[1] == ("    1 Nachricht für „Archiv“ gefunden; "
@@ -695,7 +766,8 @@ def test_ein_ziel_das_nach_dem_plan_verschwindet_ist_ein_grund(monkeypatch):
         return bericht
 
     monkeypatch.setattr(ablage, "plane", plane_und_dann_ordner_weg)
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.grund, "ein verschwundenes Ziel muss ein Satz sein, kein Absturz"
     assert bericht.verschoben == 0 and len(bericht.zuege) == 1, \
         "der Grund hat den Plan mitgenommen"
@@ -718,7 +790,7 @@ def test_der_trockenlauf_haelt_auch_an_einer_sperrenden_attrappe():
     """
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
                             verschieben=False)
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={}, heute=HEUTE.date())
     assert len(bericht.zuege) == 1 and bericht.verschoben == 0
     assert len(attrappe.ordner["INBOX"]) == 1
 
@@ -728,7 +800,8 @@ def test_gegenprobe_mit_machen_schlaegt_die_sperrende_attrappe_an():
     vorbeiläuft, wäre dort auch grün."""
     _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], verschieben=False)
     with pytest.raises(AssertionError, match="readonly|UID MOVE"):
-        ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+        ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                          heute=HEUTE.date())
 
 
 # ── Fähnchen, benannte Mails, Jahresordner (#478) ───────────────────────────
@@ -860,7 +933,7 @@ def test_wechselt_die_uidvalidity_zwischen_plan_und_select_geht_kein_move_hinaus
     else:
         attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
                                 uidvalidity_select="2")
-        optionen = {}
+        optionen = {"heute": HEUTE.date()}
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
                                 **optionen)
     _nichts_bewegt(attrappe, bericht)
@@ -874,18 +947,20 @@ def test_ohne_uidvalidity_im_plan_geht_kein_move_hinaus():
     `UID MOVE` ungeprüft hinaus, auch ohne `--uid`. Jetzt nicht einmal das SELECT.
     Zwilling: Mit Wert wandert dieselbe beantwortete Mail."""
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], uidvalidity=None)
-    anzeige = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={})
+    anzeige = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={}, heute=HEUTE.date())
     assert anzeige.zuege and anzeige.uidvalidity is None
     assert "auch mit --machen wird deshalb nicht verschoben" in ablage.zeilen(anzeige)[-1]
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     _nichts_bewegt(attrappe, bericht)
     assert "der Plan dieses Laufs las für den Eingang keine UIDVALIDITY" in bericht.grund
     assert not attrappe.befehle("SELECT"), "der Eingang wurde zum Schreiben gewählt"
 
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()])
-    anzeige = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={})
+    anzeige = ablage.raeume_auf("joe@example.org", wunsch="Archiv", umgebung={}, heute=HEUTE.date())
     assert ablage.zeilen(anzeige)[-1] == "    nichts bewegt — mit --machen verschieben"
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.grund is None and bericht.verschoben == 1
 
 
@@ -932,7 +1007,7 @@ def test_wechselt_die_uidvalidity_vor_der_zweiten_jahresgruppe_stimmt_der_satz()
 
     attrappe.uid = uid
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.verschoben == 1 and len(attrappe.befehle("UID MOVE")) == 1
     assert "ist jetzt 2, der Plan dieses Laufs las 1" in bericht.grund
     assert "kein weiterer Zug geht hinaus" in bericht.grund
@@ -976,7 +1051,8 @@ def test_eine_beantwortete_mail_mit_faehnchen_bleibt_liegen():
     """Abnahme aus #478; die Gegenprobe ohne Fähnchen steht darunter."""
     attrappe, _ = _postfach(eingang=[_mit_fahnen(_eingegangen(), "\\Seen \\Flagged")],
                             gesendet=[_antwort()])
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.grund is None and bericht.zuege == () and bericht.verschoben == 0
     assert not attrappe.befehle("UID MOVE") and _uids(attrappe) == [101]
     ((zug, grund),) = bericht.liegen
@@ -986,7 +1062,8 @@ def test_eine_beantwortete_mail_mit_faehnchen_bleibt_liegen():
 def test_gegenprobe_ohne_faehnchen_wandert_die_beantwortete_mail():
     attrappe, _ = _postfach(eingang=[_mit_fahnen(_eingegangen(), "\\Seen")],
                             gesendet=[_antwort()])
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.verschoben == 1 and bericht.liegen == ()
     assert _uids(attrappe, "Archiv") == [101]
 
@@ -1008,7 +1085,8 @@ def test_die_ausgabe_sagt_liegt_faehnchen_in_text_und_json():
 def test_nennt_der_server_keine_flags_bleibt_die_mail_liegen():
     """Unbekannt ist nicht „nicht gesetzt“: Im Zweifel bleibt die Mail im Eingang."""
     attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()], ohne_flags=True)
-    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={})
+    bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
+                                heute=HEUTE.date())
     assert bericht.verschoben == 0 and not attrappe.befehle("UID MOVE")
     ((_, grund),) = bericht.liegen
     assert grund.startswith("Fähnchen unbekannt")
@@ -1265,7 +1343,7 @@ def test_faehnchen_weg_ohne_uids_aendert_nichts():
     attrappe, _ = _postfach(eingang=[_mit_fahnen(_eingegangen(), "\\Flagged")],
                             gesendet=[_antwort()], entmarkieren_erlaubt=True)
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv", machen=True, umgebung={},
-                                faehnchen_weg=True)
+                                faehnchen_weg=True, heute=HEUTE.date())
     assert "gilt nur mit UIDs" in (bericht.grund or ""), \
         f"faehnchen_weg ohne UIDs lief ohne Grund: {bericht.grund}"
     assert not attrappe.befehle("UID STORE") and not attrappe.befehle("UID MOVE")
@@ -1349,7 +1427,7 @@ def _jahr_lage(ordner=("Archiv/2025", "Archiv/2026"), *, antworten=True):
 def test_jahr_im_ziel_legt_jede_mail_in_das_jahr_ihrer_ankunft():
     attrappe, _ = _postfach(**_jahr_lage())
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.grund is None and bericht.verschoben == 2
     assert [b[1:] for b in attrappe.befehle("UID MOVE")] == [
         ("101", '"Archiv/2025"'), ("102", '"Archiv/2026"')]
@@ -1378,7 +1456,7 @@ def test_mit_jahr_bricht_ein_ungueltiger_servername_den_lauf_nicht_ab():
     ordner = (f"{UNGUELTIG}/2025", f"{UNGUELTIG}/2026")
     attrappe, _ = _postfach(**_jahr_lage(ordner=ordner))
     bericht = ablage.raeume_auf("joe@example.org", wunsch=f"{UNGUELTIG}/{{jahr}}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.grund is None and bericht.verschoben == 2
     assert [(z.ziel, z.ziel_server) for z in bericht.zuege] == [(n, n) for n in ordner], \
         f"angezeigt: {[z.ziel for z in bericht.zuege]}"
@@ -1389,7 +1467,7 @@ def test_fehlt_ein_jahresordner_wandert_keine_mail_des_laufs():
     """Abnahme aus #478: Fehlt `Archiv/2025`, geht auch die Mail von 2026 nicht."""
     attrappe, _ = _postfach(**_jahr_lage(ordner=("Archiv/2026",)))
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert "„Archiv/2025“" in bericht.grund and "gibt es im Postfach nicht" in bericht.grund
     assert "keine Mail dieses Laufs wandert" in bericht.grund
     assert not attrappe.befehle("UID MOVE")
@@ -1458,7 +1536,7 @@ def test_jahr_in_server_schreibweise_steht_lesbar_in_text_und_json():
     lage = _jahr_lage(ordner=("Gesch&AOQ-ft/2025", "Gesch&AOQ-ft/2026"))
     attrappe, _ = _postfach(**lage)
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Gesch&AOQ-ft/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.grund is None and bericht.verschoben == 2
     assert _uids(attrappe, "Gesch&AOQ-ft/2025") == [101]
     daten = ablage.als_json(bericht)
@@ -1498,7 +1576,7 @@ def test_bricht_der_zweite_jahreszug_vor_seinem_move_ab_ist_fuer_den_rest_nichts
     attrappe, _ = _postfach(**_jahr_lage())
     _zweiter_jahreszug_bricht_ab(monkeypatch, attrappe, am="SELECT")
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert "Mailbox busy" in bericht.grund and bericht.verschoben == 1
     assert bericht.zug_gesendet is False, "zug_gesendet ohne gesendetes MOVE für den Rest"
     assert ablage.als_json(bericht)["zug_gesendet"] is False
@@ -1514,7 +1592,7 @@ def test_bricht_der_zweite_jahreszug_im_move_ab_bleibt_der_rest_offen(monkeypatc
     attrappe, _ = _postfach(**_jahr_lage())
     _zweiter_jahreszug_bricht_ab(monkeypatch, attrappe, am="MOVE")
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Archiv/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert "Verbindung getrennt" in bericht.grund and bericht.verschoben == 1
     assert bericht.zug_gesendet is True
     assert ablage.zeilen(bericht)[1] == ("    2 Nachrichten für „Archiv/{jahr}“ gefunden; "
@@ -1711,13 +1789,16 @@ def test_der_grund_kostet_exit_3_und_der_saubere_lauf_nicht(monkeypatch, capsys)
     assert capsys.readouterr().err.startswith("NICHT GEPRÜFT  joe@example.org")
 
     # Dieselbe Lage, nur mit Gesendet-Ordner: ein Zug, nichts bewegt, Exit 0.
-    attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
+    # Die Mails liegen vor dem echten Datum, das die CLI nimmt (#607).
+    jetzt = datetime.now(timezone.utc)
+    attrappe, _ = _postfach(eingang=[_eingegangen(jetzt=jetzt)], gesendet=[_antwort(jetzt=jetzt)],
                             sonder={"INBOX": "", "Gesendete Elemente": "\\Sent",
                                     "Archiv": "\\Archive"})
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)
     assert falzmarke.main(["aufraeumen", "--absender", "joe@example.org"]) == falzmarke.EXIT_OK
     ausgabe = capsys.readouterr()
-    assert ausgabe.out.startswith("OK  joe@example.org") and "Archiv" in ausgabe.out
+    assert ausgabe.out.startswith("OK  joe@example.org: 1 von 1 Antworten "), ausgabe.out
+    assert "Archiv" in ausgabe.out
     assert attrappe.befehle("UID MOVE") == []
 
 
@@ -2094,7 +2175,9 @@ def test_ein_abgebrochener_bericht_steht_ganz_auf_stderr(monkeypatch, capsys):
     """
     from falzmarke import cli as falzmarke
 
-    attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()],
+    # Die CLI misst das Fenster am echten Datum, die Mails liegen deshalb davor (#607).
+    jetzt = datetime.now(timezone.utc)
+    attrappe, _ = _postfach(eingang=[_eingegangen(jetzt=jetzt)], gesendet=[_antwort(jetzt=jetzt)],
                             sonder={"INBOX": "", "Gesendete Elemente": "\\Sent",
                                     "Archiv": "\\Archive"},
                             faehigkeiten=("IMAP4REV1",))
@@ -2154,8 +2237,9 @@ def test_zwei_profile_mit_verschiedener_ablage_sind_ein_grund(tmp_path, monkeypa
     for name, ziel in (("eins", "Archiv/A"), ("zwei", "Archiv/B")):
         (tmp_path / f"{name}.yaml").write_text(
             f"email:\n  absender: joe@example.org\n  ablage: {ziel}\n", encoding="utf-8")
+    jetzt = datetime.now(timezone.utc)  # das Datum der CLI (#607)
     attrappe = ImapAttrappe(
-        {"INBOX": [_eingegangen()], "Gesendete Elemente": [_antwort()]},
+        {"INBOX": [_eingegangen(jetzt=jetzt)], "Gesendete Elemente": [_antwort(jetzt=jetzt)]},
         sonder={"INBOX": "", "Gesendete Elemente": "\\Sent", "Archiv": "\\Archive"},
         verschieben_erlaubt=True)
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)
@@ -2172,16 +2256,24 @@ def test_zwei_profile_mit_verschiedener_ablage_sind_ein_grund(tmp_path, monkeypa
 
 def test_gegenprobe_ein_profil_allein_nennt_sein_ziel(tmp_path, monkeypatch, capsys):
     """Ohne sie belegte der Test darüber nichts: Ein Grund, der bei jedem
-    `--profiles` käme, sagte über die Mehrdeutigkeit nichts."""
+    `--profiles` käme, sagte über die Mehrdeutigkeit nichts.
+
+    Gezählt wird, nicht nur nach „Archiv“ gesucht: Das Wort steht auch in
+    „0 von 0 Antworten … → „Archiv““, wenn keine Antwort im Fenster liegt. So
+    lief der Test ab dem 27.11.2026 grün, ohne eine Antwort gesehen zu haben
+    (Review von #608)."""
     from falzmarke import cli as falzmarke
 
     (tmp_path / "eins.yaml").write_text(
         "email:\n  absender: joe@example.org\n  ablage: Archiv\n", encoding="utf-8")
-    attrappe, _ = _postfach(eingang=[_eingegangen()], gesendet=[_antwort()])
+    jetzt = datetime.now(timezone.utc)  # das Datum der CLI (#607)
+    attrappe, _ = _postfach(eingang=[_eingegangen(jetzt=jetzt)], gesendet=[_antwort(jetzt=jetzt)])
     monkeypatch.setattr(postfach, "IMAP_KLASSE", attrappe)
     assert falzmarke.main(["aufraeumen", "--absender", "joe@example.org",
                            "--profiles", str(tmp_path)]) == falzmarke.EXIT_OK
-    assert "Archiv" in capsys.readouterr().out
+    ausgabe = capsys.readouterr().out
+    assert ausgabe.startswith("OK  joe@example.org: 1 von 1 Antworten "), ausgabe
+    assert "→ „Archiv“" in ausgabe, ausgabe
 
 
 # ── Die Quelle selbst ───────────────────────────────────────────────────────
@@ -2333,7 +2425,7 @@ def test_fehlt_der_jahresordner_nennt_der_grund_den_lesbaren_namen():
     Schreibweise (`Gesch&AOQ-ft/2025`), während `ziel` den lesbaren Namen zeigte."""
     _postfach(**_jahr_lage(ordner=("Gesch&AOQ-ft/2026",)))
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Gesch&AOQ-ft/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.verschoben == 0 and bericht.grund
     assert "„Geschäft/2025“" in bericht.grund, f"Lesbarer Name fehlt im Grund: {bericht.grund}"
     assert "&AOQ" not in bericht.grund, f"Roher Name im Grund: {bericht.grund}"
@@ -2343,6 +2435,6 @@ def test_ein_lesbarer_wunsch_mit_jahr_bleibt_im_grund_lesbar():
     """Gegenprobe zu Befund 3: Steht der Wunsch schon lesbar im Profil, ändert sich nichts."""
     _postfach(**_jahr_lage(ordner=("Gesch&AOQ-ft/2026",)))
     bericht = ablage.raeume_auf("joe@example.org", wunsch="Geschäft/{jahr}", machen=True,
-                                umgebung={})
+                                umgebung={}, heute=HEUTE.date())
     assert bericht.verschoben == 0 and bericht.grund
     assert "„Geschäft/2025“" in bericht.grund, f"Lesbarer Name fehlt im Grund: {bericht.grund}"

@@ -77,6 +77,17 @@ class _Richtlinie(EmailPolicy):
     und im abgelegten Entwurf fehlt der Bezug. RFC 5322, Abschnitt 2.2.3, faltet
     nur an Leerraum und lässt Zeilen bis 998 Zeichen zu. Darum wird hier nur
     zwischen zwei Kennungen umbrochen, nie in einer.
+
+    Die 998 hält das nur ein, solange jede Kennung mit dem Feldnamen darunter
+    bleibt. Eine längere steht als eine überlange Zeile in der Datei (gemessen
+    mit 1209 Zeichen). Gültig schreiben lässt sie sich nicht, denn in einer
+    Kennung darf nicht gefaltet werden. Die Standardfaltung hält die Grenze auch
+    nicht: Unter 3.14.7 und 3.15.2 schreibt sie dieselbe Zeile, unter 3.12.9 und
+    3.13.9 kodiert sie die Kennung (Nachlese #602).
+
+    Ein Wert mit einem Zeichen außerhalb von ASCII geht an die Standardfaltung,
+    und die kodiert ihn ganz. `baue` lässt einen solchen Wert deshalb nicht
+    herein, und `lint` meldet ihn vorher (Nachlese #602).
     """
 
     def _kennungen(self, name: str, value) -> str | None:
@@ -1039,8 +1050,30 @@ def baue(kopf: dict, profil: dict, quelle_md: str, bloecke, *,
         nachricht["Bcc"] = _adressliste(verdeckt)
     nachricht["Subject"] = str(kopf.get("betreff") or "")
     if kopf.get("antwort_auf"):
-        nachricht["In-Reply-To"] = str(kopf["antwort_auf"])
-        nachricht["References"] = str(kopf["antwort_auf"])
+        kette = str(kopf["antwort_auf"])
+        # Ein Zeichen außerhalb von ASCII ließe die Richtlinie die ganze Kopfzeile
+        # kodieren, gültige Kennungen eingeschlossen, und die Antwort fiele aus
+        # ihrem Verlauf; unter 3.14.7 bricht `as_bytes` ganz ab (Nachlese #602).
+        # Ein Wert ohne spitze Klammern landete ganz in `In-Reply-To` (Review von
+        # #606). `lint` meldet beides vorher; hier steht es für `dienst.email`,
+        # das nicht lintet.
+        from falzmarke.lint import antwort_auf_fehler
+
+        fremd = antwort_auf_fehler(kette)
+        if fremd:
+            raise ValueError(f"`antwort_auf`: {fremd[0]}. Korrektur: {fremd[1]}.")
+        # RFC 5322, Abschnitt 3.6.4: `In-Reply-To` nennt die beantwortete Mail,
+        # `References` die ganze Kette. Mehrere Kennungen in `antwort_auf` sind
+        # die Kette, die beantwortete zuletzt (Nachlese #602). `kennungen` nimmt
+        # eine doppelte an ihrer letzten Stelle, und `References` wird aus den
+        # Kennungen neu geschrieben, nicht roh übernommen: ohne Doppelte, je
+        # zwei durch ein Leerzeichen getrennt, mit `In-Reply-To` am Ende (Review
+        # von #606).
+        from falzmarke.postfach import kennungen
+
+        teile = kennungen(kette)
+        nachricht["In-Reply-To"] = teile[-1]
+        nachricht["References"] = " ".join(teile)
 
     # Date immer — RFC 5322 führt es als Pflichtfeld, und ein fehlendes zeigt
     # das Mailprogramm beim Weiterleiten als „(null), (null)“ im Text an (#236).

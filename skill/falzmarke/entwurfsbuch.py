@@ -195,7 +195,7 @@ def eintragen(ablage, felder: Mapping, *, umgebung: Mapping[str, str] | None = N
         return "FALZMARKE_ENTWURFSBUCH=nie ist gesetzt"
     zeile, grund = _zeile_bauen(felder, konto=ablage.adresse, ordner=ablage.ordner,
                                 uid=str(ablage.uid), jetzt=jetzt)
-    return _schreiben(pfad, zeile, grund)
+    return _schreiben(pfad, zeile, grund, jetzt=jetzt)
 
 
 def eintragen_ungewiss(adresse: str, ordner: str, felder: Mapping, *, grund: str,
@@ -214,7 +214,7 @@ def eintragen_ungewiss(adresse: str, ordner: str, felder: Mapping, *, grund: str
         return "FALZMARKE_ENTWURFSBUCH=nie ist gesetzt"
     zeile, kappgrund = _zeile_bauen(felder, konto=adresse, ordner=ordner, uid="",
                                     jetzt=jetzt, ungewiss=grund or "ohne Grund")
-    return _schreiben(pfad, zeile, kappgrund)
+    return _schreiben(pfad, zeile, kappgrund, jetzt=jetzt)
 
 
 def _zeile_bauen(felder: Mapping, *, konto: str, ordner: str, uid: str,
@@ -260,11 +260,16 @@ def _zeile_bauen(felder: Mapping, *, konto: str, ordner: str, uid: str,
     return fertig, ""
 
 
-def _schreiben(pfad: Path, zeile: str, grund: str) -> str:
-    """Legt Ordner und Buch an und hängt die Zeile an. Rückgabe: leer, sonst der Grund."""
+def _schreiben(pfad: Path, zeile: str, grund: str, *, jetzt: datetime | None = None) -> str:
+    """Legt Ordner und Buch an und hängt die Zeile an. Rückgabe: leer, sonst der Grund.
+
+    `jetzt` gilt für die Zeile **und** fürs Ausdünnen. Bis zum Review von #611
+    stempelte ein Test seine Zeile mit festem Datum, ausgedünnt wurde aber nach
+    der echten Uhr, und der Test hing wieder am Kalender.
+    """
     try:
         pfad.parent.mkdir(parents=True, exist_ok=True, mode=ORDNER_RECHTE)
-        offen = _anhaengen(pfad, zeile)
+        offen = _anhaengen(pfad, zeile, jetzt=jetzt)
     except OSError as fehler:
         return f"{pfad}: {fehler.strerror or fehler}"
     return " · ".join(g for g in (offen, grund) if g)
@@ -328,7 +333,7 @@ def _loesen(kennung: int) -> None:
         msvcrt.locking(kennung, msvcrt.LK_UNLCK, 1)
 
 
-def _anhaengen(pfad: Path, zeile: str) -> str:
+def _anhaengen(pfad: Path, zeile: str, *, jetzt: datetime | None = None) -> str:
     """Hängt eine Zeile an: ganz oder nicht, mit 0600, ohne einem Symlink zu folgen.
 
     **Eine Zeile kommt ganz oder nicht an.** Geschrieben wird mit genau einem
@@ -342,10 +347,12 @@ def _anhaengen(pfad: Path, zeile: str) -> str:
 
     `O_NOFOLLOW` verhindert, dass ein Symlink an dieser Stelle die Zeile in eine
     fremde Datei hängt. Rückgabe: leer, sonst was offen blieb.
+
+    `jetzt` geht an `_ausduennen`; ohne Angabe ist es die echte Uhr.
     """
     daten = zeile.encode("utf-8")
     with _sperre(pfad) as sperrgrund:
-        _ausduennen(pfad)
+        _ausduennen(pfad, jetzt)
         kennung = os.open(pfad, _SCHREIBEN, BUCH_RECHTE)
         try:
             # Ein Buch aus einer früheren Fassung trägt noch die Umask-Rechte. Am

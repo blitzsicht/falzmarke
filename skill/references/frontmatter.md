@@ -88,13 +88,23 @@ brief: kuendigung.md                    # optional, der Brief, der mitreist
 #                                       Mail von ihm (Issue #78).
 anlagen_dateien:                        # optional, als Anhang der Mail
   - angebot-2026-0815.pdf
-antwort_auf: "<kennung@example.de>"     # optional, wird zu In-Reply-To
+antwort_auf: "<kennung@example.de>"     # optional, In-Reply-To und References — siehe unten
 erledigt: ja                            # optional, nur mit antwort_auf — siehe unten
 dialekt: "1.1"                          # wie beim Brief; der HTML-Teil setzt 1.1 noch nicht
 sprache: de
 datum: 2026-08-25                       # wird NICHT übernommen — `lint` warnt, siehe unten
 ---
 ```
+
+**`antwort_auf` nennt die Mail, auf die geantwortet wird,** mit ihrer Message-ID in spitzen
+Klammern, kopiert aus dem Quelltext der Mail, nicht aus der Anzeige. Mehrere Kennungen,
+durch Leerzeichen getrennt, sind die Kette des Verlaufs, die beantwortete Mail zuletzt. Nur sie
+kommt in `In-Reply-To` und bekommt das Fähnchen; die ganze Kette steht in `References`
+(RFC 5322, Abschnitt 3.6.4), jede Kennung einmal. Steht eine doppelt, zählt ihre letzte Stelle.
+Steht zwischen den Kennungen etwas ohne spitze Klammern, ist das ein Fehler, in `lint` wie beim
+Bauen. `aufraeumen` legt nach dem Senden die Mails der ganzen Kette ab, die noch im Eingang liegen
+und kein Fähnchen tragen. Ein Zeichen außerhalb von ASCII, etwa ein geschütztes Leerzeichen,
+ist ein Fehler: Die Kopfzeile würde kodiert, und die Antwort fiele aus ihrem Verlauf.
 
 **`erledigt: ja` heißt: Diese Antwort schließt die Sache ab** (#549). Fehlt das Feld, setzt
 `email --oeffnen` das Fähnchen (`\Flagged`) an der Mail, auf die geantwortet wird, und

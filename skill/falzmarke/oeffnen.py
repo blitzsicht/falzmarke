@@ -1302,6 +1302,24 @@ def _gleicher_entwurf(kopf, felder: Mapping) -> bool:
             == gesendet.betreff_kern(str(felder.get("betreff") or "")))
 
 
+def _gleicher_bezug(ist: str, soll: str) -> bool:
+    """Trägt der abgelegte Entwurf dieselben Kennungen in `In-Reply-To` wie die Datei?
+
+    Verglichen werden die Kennungen, nicht der Text. `postfach.kopf_aus` liest
+    mit `compat32` und behält den Umbruch einer gefalteten Kopfzeile, die Datei
+    nennt die Kennungen durch Leerzeichen getrennt. Mit `==` meldete die CLI
+    bei mehreren Kennungen „Im abgelegten Entwurf fehlt In-Reply-To“, obwohl
+    alle dastanden (Nachlese #602).
+
+    Verglichen wird der Reihe nach, nicht als Menge: Bei einer Kette ist die
+    letzte Kennung die beantwortete Mail, und `<a> <b>` gegen `<b> <a>` meint
+    eine andere. Als Menge galten beide als gleich (Review von #606).
+    """
+    from falzmarke import postfach
+
+    return postfach.kennungen(ist) == postfach.kennungen(soll)
+
+
 def _ungewiss_ins_buch(adresse: str, ordner: str, felder, grund: str, umgebung) -> str:
     """Hält einen ungewissen Lauf im Entwurfsbuch fest. Rückgabe: leer, sonst der Grund.
 
@@ -1405,7 +1423,7 @@ def _entwurf_postfach(felder: Mapping, *, umgebung: Mapping[str, str],
     ablage = Postfachablage(
         adresse=adresse, ordner=anzeige, betreff=str(felder.get("betreff") or ""),
         vorher=len(vorher), nachher=len(nachher),
-        bezug=(neu.antwort_auf == soll_bezug) if soll_bezug else None,
+        bezug=_gleicher_bezug(neu.antwort_auf, soll_bezug) if soll_bezug else None,
         fassung=(neu.fassung == soll_fassung) if soll_fassung else None,
         uid=str(neu.uid))
     from falzmarke import entwurfsbuch

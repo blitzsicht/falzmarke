@@ -956,6 +956,56 @@ def pruefe_begleitbrief(kopf: dict, kopf_roh: str, bericht: Bericht) -> None:
             "`anlagen_dateien:`")
 
 
+def antwort_auf_nicht_ascii(wert: str) -> tuple[str, str] | None:
+    """Meldung und Korrektur, wenn `antwort_auf` ein Zeichen außerhalb von ASCII trägt.
+
+    Eine Message-ID besteht nach RFC 5322 nur aus ASCII. Ein einziges anderes
+    Zeichen, etwa ein geschütztes Leerzeichen aus der Anzeige eines
+    Mailprogramms, ließ die ganze Kopfzeile kodieren, gültige Kennungen
+    eingeschlossen, und die Antwort fiel aus ihrem Verlauf, ohne Meldung
+    (Nachlese #602). `eml.baue` lehnt mit demselben Satz ab, für die Wege ohne
+    `lint`.
+    """
+    for stelle, zeichen in enumerate(wert, 1):
+        if not zeichen.isascii():
+            meldung = (f"„{wert}“ enthält an Stelle {stelle} das Zeichen "
+                       f"U+{ord(zeichen):04X}. Eine Message-ID besteht nur aus ASCII; die "
+                       "Kopfzeile würde kodiert, und die Antwort fiele aus ihrem Verlauf")
+            korrektur = ("die Kennung aus dem Quelltext der Ursprungsmail kopieren, nicht aus "
+                         "der Anzeige; ein geschütztes Leerzeichen (U+00A0) durch ein normales "
+                         "ersetzen")
+            return meldung, korrektur
+    return None
+
+
+def antwort_auf_fehler(wert: str) -> tuple[str, str] | None:
+    """Meldung und Korrektur, wenn `antwort_auf` nicht aus Message-IDs besteht.
+
+    Zuerst ASCII, unabhängig vom Rest: Ein angehängtes geschütztes Leerzeichen
+    bekam bis zum Review von #606 die Meldung über spitze Klammern, weil der Wert
+    dann nicht mehr auf `>` endete, und die Korrektur verfehlte die Ursache.
+
+    Danach darf nichts übrig bleiben als Kennungen in spitzen Klammern und
+    Leerraum. Bis dahin reichte `<` vorn und `>` hinten, und `<a@x> b@x <c@x>`
+    galt als gültig. `eml.baue` prüft mit derselben Funktion, weil
+    `dienst.email` nicht lintet: Ohne Klammern landete der ganze Wert in
+    `In-Reply-To`. Zwei Kennungen ohne Leerraum dazwischen (`<a@x><b@x>`) sind
+    nach RFC 5322 eine gültige Liste; `baue` schreibt sie getrennt.
+    """
+    fremd = antwort_auf_nicht_ascii(wert)
+    if fremd:
+        return fremd
+    from falzmarke.postfach import _KENNUNG
+
+    rest = _KENNUNG.sub(" ", wert).split()
+    if not rest and _KENNUNG.search(wert):
+        return None
+    was = f"„{rest[0]}“ in „{wert}“" if rest and _KENNUNG.search(wert) else f"„{wert}“"
+    return (f"{was} ist keine Message-ID",
+            "eine Message-ID steht in spitzen Klammern: `<kennung@beispiel.de>`; mehrere "
+            "durch Leerzeichen getrennt, die beantwortete zuletzt")
+
+
 def pruefe_email_frontmatter(kopf: dict, kopf_roh: str, bericht: Bericht) -> None:
     """Der Datenvertrag der E-Mail-Fassung (ADR 0034)."""
     _melde_unbekannte(kopf.keys(), EMAIL_FRONTMATTER_FELDER, "frontmatter", kopf_roh, bericht)
@@ -1033,11 +1083,8 @@ def pruefe_email_frontmatter(kopf: dict, kopf_roh: str, bericht: Bericht) -> Non
                 "jede Adresse einmal nennen")
 
     antwort = kopf.get("antwort_auf")
-    if antwort and not (str(antwort).startswith("<") and str(antwort).endswith(">")):
-        bericht.fehler(
-            _feldzeile(kopf_roh, "antwort_auf"), "antwort_auf",
-            f"„{antwort}“ ist keine Message-ID",
-            "eine Message-ID steht in spitzen Klammern: `<kennung@beispiel.de>`")
+    if antwort and (fremd := antwort_auf_fehler(str(antwort))):
+        bericht.fehler(_feldzeile(kopf_roh, "antwort_auf"), "antwort_auf", *fremd)
 
     # `erledigt` gilt nur für eine Antwort (#549). Warnung, kein Fehler: Ein
     # falscher Wert setzt das Fähnchen, und das ist die sichere Seite. Geprüft

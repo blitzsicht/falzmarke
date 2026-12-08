@@ -226,16 +226,99 @@ def test_lange_kennung_steht_unkodiert_in_der_datei(profil, bloecke, antwort_auf
     nach `_geparst` wäre darum auch beim Fehler grün. Geprüft werden die Rohbytes."""
     nachricht = _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": antwort_auf})
     roh = nachricht.as_bytes()
-    for name in (b"In-Reply-To", b"References"):
+    # In-Reply-To nennt nur die beantwortete Mail, References die Kette (Nachlese #602).
+    for name, soll in ((b"In-Reply-To", antwort_auf.split()[-1]), (b"References", antwort_auf)):
         zeilen = _rohkopf(roh, name)
         assert not any(b"=?" in z for z in zeilen), zeilen
+        # Gilt für Kennungen dieser Länge. Eine einzelne über rund 985 Zeichen
+        # bleibt eine überlange Zeile, siehe `eml._Richtlinie` (Nachlese #602).
         assert all(len(z) <= 998 for z in zeilen)
         assert all(z[:1] == b" " for z in zeilen[1:])
-        for kennung in antwort_auf.split():
+        for kennung in soll.split():
             assert any(kennung.encode() in z for z in zeilen), (kennung, zeilen)
     geparst = _geparst(nachricht)
-    assert " ".join(geparst["In-Reply-To"].split()) == antwort_auf
+    assert " ".join(geparst["In-Reply-To"].split()) == antwort_auf.split()[-1]
     assert " ".join(geparst["References"].split()) == antwort_auf
+
+
+@pytest.mark.parametrize("kette, eltern", [
+    ("<a@example.de> <b@example.de> <c@example.de>", "<c@example.de>"),
+    ("<a@example.de>\t<b@example.de>", "<b@example.de>"),
+    ("<a@example.de><b@example.de>", "<b@example.de>"),
+    ("<c@example.de>", "<c@example.de>"),
+], ids=["drei", "tab", "ohne-leerraum", "eine"])
+def test_in_reply_to_nennt_nur_die_beantwortete_mail(profil, bloecke, tmp_path, kette, eltern):
+    """RFC 5322, Abschnitt 3.6.4: `In-Reply-To` nennt die Eltern, `References`
+    die ganze Kette. Bis zur Nachlese von #602 stand die ganze Kette in beiden.
+    Das Fähnchen (`faehnchen.setze`) liest `In-Reply-To` und setzte bei mehr
+    als einer Kennung keines. `entwurfsfelder` reicht den Bezug dorthin weiter."""
+    nachricht = _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette})
+    geparst = _geparst(nachricht)
+    assert geparst["In-Reply-To"] == eltern, (
+        f"In-Reply-To nennt nicht nur die beantwortete Mail: {geparst['In-Reply-To']!r}")
+    # Die Kennungen, nicht die Wörter: `<a><b>` ist eine Liste aus zwei (RFC 5322)
+    # und steht seit dem Review von #606 getrennt in `References`.
+    assert geparst["References"].split() == re.findall(r"<[^<>\s]+>", kette)
+    datei = tmp_path / "antwort.eml"
+    datei.write_bytes(nachricht.as_bytes())
+    assert eml.entwurfsfelder(datei)["antwort_auf"] == eltern
+
+
+@pytest.mark.parametrize("kette", [
+    "<k@example.de> " + LANGE_KENNUNG,
+    "<märz@example.de>",
+], ids=["geschuetztes-leerzeichen", "umlaut"])
+def test_antwort_auf_ausserhalb_von_ascii_baut_keine_kodierte_kennung(profil, bloecke, kette):
+    """Ein einziges Zeichen außerhalb von ASCII ließ die ganze Kopfzeile kodieren,
+    gültige Kennungen eingeschlossen, ohne Meldung; unter 3.14.7 brach `as_bytes`
+    mit UnicodeEncodeError ab. `dienst.email` lintet nicht, deshalb lehnt `baue`
+    selbst ab, mit Stelle und Zeichen (Nachlese #602)."""
+    fremd = next(z for z in kette if not z.isascii())
+    with pytest.raises(ValueError, match=re.escape(f"U+{ord(fremd):04X}")):
+        _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette})
+
+
+def test_eine_doppelte_kennung_zaehlt_an_ihrer_letzten_stelle(profil, bloecke):
+    """Review von #606, Befund 1: `postfach.kennungen` behielt das erste Vorkommen.
+    Aus `<a> <b> <a>`, einer Antwort auf `<a>`, wurde eine Antwort auf `<b>`,
+    und das Fähnchen saß an der falschen Mail."""
+    nachricht = _baue(profil, bloecke, kopf={
+        **KOPF, "antwort_auf": "<a@example.de> <b@example.de> <a@example.de>"})
+    geparst = _geparst(nachricht)
+    assert geparst["In-Reply-To"] == "<a@example.de>", (
+        f"In-Reply-To nennt nicht die zuletzt genannte Mail: {geparst['In-Reply-To']!r}")
+    assert geparst["References"] == "<b@example.de> <a@example.de>"
+
+
+@pytest.mark.parametrize("kette, references", [
+    ("<a@example.de><b@example.de>", "<a@example.de> <b@example.de>"),
+    ("<a@example.de> <b@example.de> <b@example.de>", "<a@example.de> <b@example.de>"),
+    ("<a@example.de>   <b@example.de>", "<a@example.de> <b@example.de>"),
+], ids=["ohne-leerraum", "doppelt", "mehr-leerraum"])
+def test_references_steht_aus_den_kennungen_nicht_roh(profil, bloecke, kette, references):
+    """Review von #606, Befund 5: `References` übernahm den Frontmatter-Wert roh,
+    mit Doppelten und ohne Leerraum zwischen zwei Kennungen. Geprüft werden die
+    Rohbytes; der Parser zöge `<a><b>` beim Lesen nicht auseinander."""
+    roh = _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette}).as_bytes()
+    assert _rohkopf(roh, b"References") == [b"References: " + references.encode()], (
+        f"References nicht aus den Kennungen geschrieben: {_rohkopf(roh, b'References')}")
+    assert _rohkopf(roh, b"In-Reply-To") == [b"In-Reply-To: <b@example.de>"]
+
+
+@pytest.mark.parametrize("kette", [
+    "a@example.de b@example.de",
+    "<a@example.de> b@example.de",
+    "<a@example.de>>",
+    "<>",
+    "   ",
+], ids=["ohne-klammern", "eine-ohne-klammern", "klammer-zu-viel", "leer-in-klammern",
+        "nur-leerraum"])
+def test_antwort_auf_ohne_spitze_klammern_baut_nicht(profil, bloecke, kette):
+    """Review von #606, Befund 3: Ein Wert ohne spitze Klammern landete ganz in
+    `In-Reply-To`. `lint` meldete ihn, `dienst.email` lintet aber nicht. `baue`
+    lehnt jetzt mit demselben Satz ab wie `lint`."""
+    with pytest.raises(ValueError, match="ist keine Message-ID"):
+        _baue(profil, bloecke, kopf={**KOPF, "antwort_auf": kette})
 
 
 @pytest.mark.parametrize("sprache", ["de", "en"])
