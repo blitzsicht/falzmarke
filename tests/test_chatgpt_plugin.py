@@ -41,6 +41,7 @@ UTF8 = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 #: Laden nur die description — was dort fehlt, löst nicht aus.
 AUSLOESER = ["Brief", "Briefkopf", "Anschriftfeld", "Anschreiben", "Kündigung", "Mahnung", "Angebot", "Widerspruch",
              "Behördenschreiben", "Mieterschreiben", "E-Mail", "Mail", "Nachricht",
+             "Bestätigung", "Ausdrucken", "ohne Normnennung",
              "Serienbrief", "einlesen",
              # Die Urkunde (ADR 0048). `typ: urkunde` sucht niemand — gesagt wird eines davon.
              "Urkunde", "Vereinbarung", "Vertrag", "Erklärung", "Vollmacht", "Nachweis"]
