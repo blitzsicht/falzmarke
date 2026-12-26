@@ -41,9 +41,10 @@ UTF8 = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 #: Laden nur die description — was dort fehlt, löst nicht aus.
 AUSLOESER = ["Brief", "Briefkopf", "Anschriftfeld", "Anschreiben", "Kündigung", "Mahnung", "Angebot", "Widerspruch",
              "Behördenschreiben", "Mieterschreiben", "E-Mail", "Mail", "Nachricht",
+             "Schreiben", "Bestätigung", "etwas zum Ausdrucken oder Verschicken", "ohne Normnennung",
              "Serienbrief", "einlesen",
              # Die Urkunde (ADR 0048). `typ: urkunde` sucht niemand — gesagt wird eines davon.
-             "Urkunde", "Vereinbarung", "Vertrag", "Erklärung", "Vollmacht", "Nachweis"]
+             "Urkunden", "Vereinbarung", "Vertrag", "Erklärung", "Vollmacht", "Nachweis"]
 #: Dieselbe Pflicht auf Englisch: Das Verzeichnis ist international, und wer dort
 #: „formal letter“ schreibt, löst sonst nichts aus.
 AUSLOESER_EN = ["German business letter", "formal letter", "cover letter", "cancellation",
@@ -96,15 +97,20 @@ def test_zu_lange_description_bricht_das_packen_ab(tmp_path):
         packer.pruefe_vorher(skill, packer.manifest(packer.projekt()))
 
 
+def _nennt(wort: str) -> bool:
+    """Als ganzes Wort: „Briefkopf“ ersetzt den Auslöser „Brief“ nicht."""
+    return re.search(rf"(?<!\w){re.escape(wort)}(?!\w)", _beschreibung()) is not None
+
+
 @pytest.mark.parametrize("wort", AUSLOESER)
 def test_description_nennt_jeden_ausloeser(wort):
     """Kürzen darf Merkmale streichen, keine Auslöser."""
-    assert wort in _beschreibung(), f"„{wort}“ fehlt in der description von SKILL.md"
+    assert _nennt(wort), f"„{wort}“ fehlt in der description von SKILL.md"
 
 
 @pytest.mark.parametrize("wort", AUSLOESER_EN)
 def test_description_nennt_jeden_englischen_ausloeser(wort):
-    assert wort in _beschreibung(), f"„{wort}“ fehlt in der description von SKILL.md"
+    assert _nennt(wort), f"„{wort}“ fehlt in der description von SKILL.md"
 
 
 # ── Das Paket ──────────────────────────────────────────────────────────────
