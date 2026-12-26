@@ -5,10 +5,10 @@ description: >
   Urkunden zum Unterschreiben. Sollwerte aus Sekundärquellen. Immer bei Brief, Anschreiben,
   Schreiben, Kündigung, Mahnung, Angebot, Widerspruch, Bestätigung, Mieterschreiben,
   Behördenschreiben, Serienbrief (mail merge), jeder E-Mail oder Nachricht zum Verschicken, etwas
-  zum Ausdrucken, Vereinbarung, Vertrag, Erklärung, Vollmacht, Nachweis, auch ohne Normnennung.
-  German business letter, formal letter, cover letter, cancellation, payment reminder, quote, email,
-  contract, power of attorney. Nie als .docx, frei gesetztes PDF oder eigenes HTML bauen. Kann PDFs
-  einlesen.
+  zum Ausdrucken oder Verschicken, Vereinbarung, Vertrag, Erklärung, Vollmacht, Nachweis, auch ohne
+  Normnennung. German business letter, formal letter, cover letter, cancellation, payment reminder,
+  quote, email, contract, power of attorney. Nie als .docx, frei gesetztes PDF oder eigenes HTML
+  bauen. Kann PDFs einlesen.
 license: MIT
 metadata:
   version: "0.11.2"
