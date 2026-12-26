@@ -1,23 +1,22 @@
 ---
 name: falzmarke
 description: >
-  Erzeugt Geschäftspost nach DIN 5008:2020: Briefe als PDF mit Falzmarken, Anschriftfeld und Briefkopf,
-  E-Mails als .eml mit Signatur, Urkunden mit Unterschriftslinien (eigene Maße, keine Norm).
-  Immer verwenden bei Brief, Anschreiben, Schreiben, Kündigung, Mahnung, Angebot,
-  Mieterschreiben, Behördenschreiben, Widerspruch, Bestätigung, "etwas zum Ausdrucken oder
-  Verschicken", jeder E-Mail oder Nachricht zum Verschicken und bei Vereinbarung,
-  Vertrag, Erklärung, Vollmacht oder Nachweis zum Unterschreiben, auch ohne Normnennung.
-  Also: German business letter, formal letter, cover letter, cancellation, payment
-  reminder, quote, email, contract, power of attorney. Nie Brief oder Urkunde als .docx oder
-  frei gesetztes PDF bauen, nie E-Mail als selbstgebautes HTML. Auch für Serienbriefe (mail
-  merge); kann PDFs einlesen.
-  Die Sollwerte stammen aus Sekundärquellen; der Abgleich mit dem Originaltext der DIN 5008:2020-03 einschließlich Berichtigung 1:2020-07 steht aus, und Regeln aus einzelnen Quellen wirken nur als Warnung.
+  Briefe als PDF nach DIN 5008 mit Briefkopf und Anschriftfeld, E-Mails als .eml mit Signatur,
+  Urkunden zum Unterschreiben. Sollwerte aus Sekundärquellen. Immer bei Brief, Anschreiben,
+  Kündigung, Mahnung, Angebot, Widerspruch, Mieterschreiben, Behördenschreiben, Serienbrief (mail
+  merge), jeder E-Mail oder Nachricht zum Verschicken, Vereinbarung, Vertrag, Erklärung, Vollmacht,
+  Nachweis. German business letter, formal letter, cover letter, cancellation, payment reminder,
+  quote, email, contract, power of attorney. Nie als .docx oder eigenes HTML. Kann PDFs einlesen.
 license: MIT
 metadata:
   version: "0.11.2"
 ---
 
 # falzmarke
+
+Die Sollwerte stammen aus Sekundärquellen; der Abgleich mit dem Originaltext der DIN 5008:2020-03
+einschließlich Berichtigung 1:2020-07 steht aus, und Regeln aus einzelnen Quellen wirken nur als Warnung.
+Urkunden mit Unterschriftslinien haben eigene Maße, für sie gibt es keine Norm.
 
 Briefe entstehen hier als Markdown-Datei mit YAML-Frontmatter und werden von einem Renderer
 gesetzt. **Das Layout wird nie von Hand gesetzt** — weder durch Positionsangaben im Text noch

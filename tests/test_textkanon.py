@@ -49,9 +49,10 @@ MUSS_ENTHALTEN = {
     "README.en.md": [QUELLENLAGE_EN, WARNSTUFE_EN],
     "docs/recht.md": [QUELLENLAGE, WARNSTUFE],
     # Der Skill ist der Ort, an dem die Quellenlage am ehesten ankommt: Wer ihn
-    # über einen Prompt auslöst, sieht nie ein README. Voller Satz — er passt
-    # auch in die 1024 Zeichen, die OpenAI für die Beschreibung zulässt
-    # (Issue #40, Grenze seit #375; gemessen in tests/test_chatgpt_plugin.py).
+    # über einen Prompt auslöst, sieht nie ein README. Der volle Satz steht oben
+    # im Text; die Beschreibung im Kopf trägt die Kurzform, weil Claude Code für
+    # alle Skills zusammen nur begrenzt Platz hat (siehe
+    # test_die_skill_beschreibung_traegt_den_kurzvorbehalt).
     "skill/SKILL.md": [QUELLENLAGE, WARNSTUFE],
 }
 
@@ -132,6 +133,14 @@ def test_der_satz_zur_quellenlage_steht_da(datei, saetze):
         f"{datei} nennt nicht mehr: {fehlend}\n"
         "Der Satz ist eine Zusage, keine Formulierung. Wenn der Normabgleich "
         "erledigt ist, darf er weg — dann aber auch aus diesem Test.")
+
+
+def test_die_skill_beschreibung_traegt_den_kurzvorbehalt():
+    """Die Beschreibung im Kopf ist der einzige Text, den ein Client ohne Aufruf
+    des Skills zeigt. Der Vorbehalt muss deshalb dort stehen, nicht nur im Text."""
+    kopf = (REPO / "skill/SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[1]
+    beschreibung = " ".join(kopf.split("description:", 1)[1].split("license:", 1)[0].split())
+    assert KURZFORM in beschreibung, f"Kopf ohne »{KURZFORM}«: {beschreibung}"
 
 
 @pytest.mark.parametrize("datei", ["README.md", "docs/recht.md", "skill/SKILL.md",
