@@ -1,0 +1,1 @@
+- **Der Skill springt nicht mehr bei jeder Frage zu einem Vertrag an.** Die gekürzte Beschreibung nannte Vereinbarung, Vertrag, Erklärung, Vollmacht und Nachweis ohne Einschränkung. Jetzt steht wieder dabei, dass es um Schriftstücke zum Unterschreiben geht. (#620)

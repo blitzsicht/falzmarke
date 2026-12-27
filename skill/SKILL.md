@@ -1,14 +1,14 @@
 ---
 name: falzmarke
 description: >
-  Briefe als PDF nach DIN 5008 mit Briefkopf und Anschriftfeld, E-Mails als .eml mit Signatur,
-  Urkunden zum Unterschreiben. Sollwerte aus Sekundärquellen. Immer bei Brief, Anschreiben,
-  Schreiben, Kündigung, Mahnung, Angebot, Widerspruch, Bestätigung, Mieterschreiben,
-  Behördenschreiben, Serienbrief (mail merge), jeder E-Mail oder Nachricht zum Verschicken, etwas
-  zum Ausdrucken oder Verschicken, Vereinbarung, Vertrag, Erklärung, Vollmacht, Nachweis, auch ohne
-  Normnennung. German business letter, formal letter, cover letter, cancellation, payment reminder,
-  quote, email, contract, power of attorney. Nie als .docx, frei gesetztes PDF oder eigenes HTML
-  bauen. Kann PDFs einlesen.
+  Briefe als PDF nach DIN 5008 mit Briefkopf und Anschriftfeld, E-Mails als .eml mit Signatur.
+  Sollwerte aus Sekundärquellen. Immer bei Brief, Anschreiben, Schreiben, Kündigung, Mahnung,
+  Angebot, Widerspruch, Bestätigung, Mieterschreiben, Behördenschreiben, Serienbrief (mail merge),
+  jeder E-Mail oder Nachricht zum Verschicken, etwas zum Ausdrucken oder Verschicken, Urkunden zum
+  Unterschreiben (Vereinbarung, Vertrag, Erklärung, Vollmacht, Nachweis), auch ohne Normnennung.
+  German business letter, formal letter, cover letter, cancellation, payment reminder, quote, email,
+  contract, power of attorney. Nie als .docx, frei gesetztes PDF oder eigenes HTML bauen. Kann PDFs
+  einlesen.
 license: MIT
 metadata:
   version: "0.11.2"
